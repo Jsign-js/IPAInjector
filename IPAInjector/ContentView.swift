@@ -316,6 +316,7 @@ struct ActivityShareView: UIViewControllerRepresentable {
 ///   无需 security scope，规避 .fileImporter 在部分 iOS 版本上类型匹配失效的问题。
 /// - contentTypes 用 public.data：匹配所有普通文件（含 .ipa / .dylib），再由回调按扩展名校验。
 struct DocumentPicker: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
     let contentTypes: [UTType]
     let onPick: (URL) -> Void
 
@@ -323,28 +324,32 @@ struct DocumentPicker: UIViewControllerRepresentable {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
         picker.delegate = context.coordinator
         picker.allowsMultipleSelection = false
-        picker.modalPresentationStyle = .formSheet
         return picker
     }
 
     func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onPick: onPick)
+        Coordinator(onPick: onPick, dismiss: { self.dismiss() })
     }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
         let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+        let dismiss: () -> Void
+        init(onPick: @escaping (URL) -> Void, dismiss: @escaping () -> Void) {
+            self.onPick = onPick
+            self.dismiss = dismiss
+        }
 
         func documentPicker(_ controller: UIDocumentPickerViewController,
                             didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            onPick(url)
+            if let url = urls.first { onPick(url) }
+            // 必须主动关闭 sheet，否则选完文件后界面卡住
+            dismiss()
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            // 用户取消，sheet 会随 isPresented 置 false 自动关闭
+            dismiss()
         }
     }
 }
