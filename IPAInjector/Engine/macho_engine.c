@@ -449,6 +449,10 @@ MEResult me_inject_load_commands(uint8_t *buf, size_t len, size_t cap,
      */
     uint8_t *w = insertPoint;
     for (int i = 0; i < count; i++) {
+        /* 全部使用标准 LC_LOAD_DYLIB。
+         * 绝不使用 LC_LOAD_UPWARD_DYLIB / LC_REEXPORT_DYLIB 等带 LC_REQ_DYLD 的
+         * 特殊命令：这类命令语义特殊（framework 向上依赖 / 符号重导出），
+         * 用在普通可执行文件上会导致 dyld 加载异常、App 启动即崩溃。 */
         const char *path = config->loadPath;
         uint32_t cmdType = LC_LOAD_DYLIB;
 
@@ -456,7 +460,6 @@ MEResult me_inject_load_commands(uint8_t *buf, size_t len, size_t cap,
             path = config->disguisedPath;
         }
 
-        /* 让多条命令路径写法略有差异：交替使用不同前缀 */
         char adjusted[512];
         if (strlen(path) >= sizeof(adjusted)) {
             free(sizes);
@@ -464,12 +467,6 @@ MEResult me_inject_load_commands(uint8_t *buf, size_t len, size_t cap,
             return ME_ERR_INVALID_ARG;
         }
         snprintf(adjusted, sizeof(adjusted), "%s", path);
-
-        /* 中间的冗余命令使用 LC_REEXPORT_DYLIB / LC_LOAD_UPWARD_DYLIB 增强隐蔽性 */
-        if (i > 0 && i < count - 1) {
-            if (i % 2 == 0) cmdType = (LC_REEXPORT_DYLIB | LC_REQ_DYLD);
-            else cmdType = (0x23U | LC_REQ_DYLD); /* LC_LOAD_UPWARD_DYLIB */
-        }
 
         uint32_t written = me_write_dylib_command(w, cmdType, adjusted,
                                                   0x10000, 0x10000);

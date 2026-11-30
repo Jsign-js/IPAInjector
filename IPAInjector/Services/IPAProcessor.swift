@@ -52,7 +52,8 @@ struct ProcessProgress {
 // MARK: - 配置
 
 struct InjectOptions {
-    var redundantCount: Int32 = 3
+    // 单条标准 LC_LOAD_DYLIB：删掉 dylib 文件即闪退，且不会因重复/特殊命令导致启动崩溃
+    var redundantCount: Int32 = 1
     var useDisguisedPath: Bool = false
     var dylibFileName: String = "Guard.dylib"      // 放入 App 根目录的文件名
     // 用短路径：dylib 放在 App 根目录，@executable_path 即指向该目录。

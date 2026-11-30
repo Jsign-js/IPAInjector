@@ -72,7 +72,7 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.2 · 全程在本机处理，不上传任何文件")
+            Text("v1.3 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -106,18 +106,19 @@ struct ContentView: View {
     private var configSection: some View {
         SectionCard(title: "2. 注入配置") {
             HStack {
-                Text("冗余加载命令")
+                Text("dylib 文件名")
                 Spacer()
-                Stepper("\(options.redundantCount) 条", value: $options.redundantCount, in: 1...5)
+                TextField("Guard.dylib", text: $options.dylibFileName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.subheadline)
+                    .frame(maxWidth: 180)
             }
-            Toggle("启用伪装系统路径", isOn: $options.useDisguisedPath)
-                .font(.subheadline)
-            TextField("dylib 文件名", text: $options.dylibFileName)
-                .textFieldStyle(.roundedBorder)
-                .font(.subheadline)
-            TextField("install name", text: $options.installName)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
+            Text("使用单条标准加载命令，删掉 dylib 即闪退。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")
+                .font(.caption2)
+                .foregroundColor(.orange)
         }
     }
 
