@@ -66,12 +66,35 @@ MEResult me_inject_file(const char *executablePath,
 
     MEResult r = me_inject_load_commands(buf, len, cap, config, diag);
     if (r == ME_OK) {
-        /* 剥离签名 */
+        /* 剥离签名（会 memmove 重排 load commands，必须放在 guard 之前） */
         MEDiagnostic stripDiag;
         memset(&stripDiag, 0, sizeof(stripDiag));
         me_strip_code_signature(buf, len, &stripDiag);
-        /* 注意：剥离签名后 sizeofcmds 变化，但 len 不变，写回 len 字节即可 */
 
+        /* 植入入口守卫：篡改 LC_MAIN，启动时检查授权 dylib 是否存在 */
+        if (config->installGuard) {
+            /* 从 loadPath 提取 basename 作为守卫检查的文件名 */
+            const char *base = config->loadPath;
+            const char *slash = strrchr(config->loadPath, '/');
+            if (slash) base = slash + 1;
+            char nameBuf[128];
+            snprintf(nameBuf, sizeof(nameBuf), "%s", base);
+
+            MEDiagnostic guardDiag;
+            memset(&guardDiag, 0, sizeof(guardDiag));
+            MEResult gr = me_install_guard(buf, len, cap, nameBuf, NULL, &guardDiag);
+            if (gr != ME_OK) {
+                /* 守卫植入失败不阻断主流程，但把诊断写回供 UI 显示 */
+                char msg[600];
+                snprintf(msg, sizeof(msg),
+                         "加载命令注入成功，但入口守卫植入失败（码 %d）：%s。移除 dylib 将不会触发闪退。",
+                         gr, me_diag_message(&guardDiag));
+                api_set_diag(diag, gr, msg);
+                r = gr;
+            }
+        }
+
+        /* 注意：所有改动都在 header padding 内，len 不变，写回 len 字节即可 */
         if (api_write_file(executablePath, buf, len) != 0) {
             api_set_diag(diag, ME_ERR_IO, "写回主程序文件失败");
             r = ME_ERR_IO;

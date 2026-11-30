@@ -72,7 +72,7 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.3 · 全程在本机处理，不上传任何文件")
+            Text("v1.4 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -113,7 +113,9 @@ struct ContentView: View {
                     .font(.subheadline)
                     .frame(maxWidth: 180)
             }
-            Text("使用单条标准加载命令，删掉 dylib 即闪退。")
+            Toggle("入口守卫（防移除，推荐开启）", isOn: $options.installGuard)
+                .font(.subheadline)
+            Text("守卫会在主程序植入自检：启动时若发现 dylib 被删除，App 立即闪退。全程不依赖加载命令残留。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")

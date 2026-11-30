@@ -49,6 +49,11 @@ typedef struct {
 
     // 伪装路径字符串，例如 @"rpath/Frameworks/UIKit.framework/UIKit"
     const char *disguisedPath;
+
+    // 是否植入「入口守卫」shellcode（1=启用，0=关闭）。
+    // 原理：篡改 LC_MAIN 入口，启动时用纯 syscall 检查授权 dylib 文件是否存在，
+    // 不存在则直接崩溃。全能签移除库不会还原被篡改的入口，守卫因此残留。
+    int installGuard;
 } MEInjectConfig;
 
 #pragma mark - 诊断
@@ -96,6 +101,27 @@ MEResult me_rewrite_dylib_id(uint8_t *buf, size_t len,
  */
 MEResult me_strip_code_signature(uint8_t *buf, size_t len,
                                  MEDiagnostic *diag);
+
+/**
+ * 植入「入口守卫」：把 ARM64 shellcode 写入 header padding，篡改 LC_MAIN 的
+ * entryoff 指向 shellcode，并把 shellcode 末尾的跳转 patch 回原入口。
+ *
+ * shellcode 启动时会用纯 syscall(open) 检查同目录下授权 dylib 是否存在，
+ * 不存在则以 brk #0 触发 SIGTRAP 崩溃；存在则跳回原 main 正常启动。
+ *
+ * 必须在 me_inject_load_commands 之后调用（需要 dylib 已确定落点同目录）。
+ *
+ * @param buf            可写 Mach-O 缓冲区
+ * @param len            当前有效长度
+ * @param cap            缓冲区容量
+ * @param dylibFileName  授权 dylib 的文件名（如 "Guard.dylib"，不含路径）
+ * @param patchBackOff   shellcode 内占位跳转指令的偏移（字节），供自检读取
+ * @param diag           诊断输出
+ */
+MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
+                          const char *dylibFileName,
+                          uint32_t *patchBackOff,
+                          MEDiagnostic *diag);
 
 /**
  * 检查 Mach-O 是否为可处理的 thin arm64 主程序。

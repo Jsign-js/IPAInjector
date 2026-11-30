@@ -61,6 +61,10 @@ struct InjectOptions {
     var installName: String = "@executable_path/Guard.dylib"
 
     var disguisedPath: String = "@rpath/Frameworks/UIKit.framework/UIKit"
+
+    // 入口守卫：篡改主程序 LC_MAIN，启动时检查授权 dylib 是否存在。
+    // 这是"移除库后闪退"的核心机制，默认开启。
+    var installGuard: Bool = true
 }
 
 // MARK: - 处理器
@@ -155,6 +159,7 @@ final class IPAProcessor {
                     localCfg.redundantCount = options.redundantCount
                     localCfg.useDisguisedPath = options.useDisguisedPath ? 1 : 0
                     localCfg.disguisedPath = dp
+                    localCfg.installGuard = options.installGuard ? 1 : 0
                     return withUnsafeMutablePointer(to: &injectDiag) { diagPtr in
                         me_inject_file(executable.path, &localCfg, diagPtr)
                     }

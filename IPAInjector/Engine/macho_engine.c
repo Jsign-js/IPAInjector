@@ -158,10 +158,11 @@ const char *me_diag_message(const MEDiagnostic *diag) {
 void me_default_config(MEInjectConfig *config) {
     if (!config) return;
     memset(config, 0, sizeof(*config));
-    config->loadPath = "@executable_path/Frameworks/Guard.dylib";
-    config->redundantCount = 3;
+    config->loadPath = "@executable_path/Guard.dylib";
+    config->redundantCount = 1;
     config->useDisguisedPath = 0;
     config->disguisedPath = "@rpath/Frameworks/UIKit.framework/UIKit";
+    config->installGuard = 1;
 }
 
 #pragma mark - 校验
@@ -659,5 +660,177 @@ MEResult me_strip_code_signature(uint8_t *buf, size_t len, MEDiagnostic *diag) {
     }
 
     me_set_diag(diag, ME_OK, "文件本身无签名，无需剥离");
+    return ME_OK;
+}
+
+#pragma mark - 入口守卫（ARM64 shellcode）
+
+/*
+ * 位置无关 ARM64 shellcode（由 clang -target arm64-apple-ios15.0 编译，llvm-objdump 校验）。
+ *
+ * 入口约定（LC_MAIN）：x0 = argc, x1 = argv。
+ * 逻辑：
+ *   1) 从 argv[0] 取可执行文件完整路径；
+ *   2) 扫描找到最后一个 '/'（找不到则跳过检查，安全阀，避免误伤）；
+ *   3) 把该目录 + 授权 dylib 文件名拼到栈缓冲；
+ *   4) svc #0x80 (SYS_open=5, O_RDONLY) 检查文件是否存在；
+ *   5) 存在 -> SYS_close(6) -> 跳回原 main；不存在 -> brk #0 (SIGTRAP) 崩溃。
+ *
+ * 全部为 PC 相对寻址（adr / b / cbz），ASLR 下位置无关。
+ * iOS 上 svc #0x80 的 syscall 号稳定（open=5/close=6），iOS 安全社区广泛用于反调试。
+ *
+ * 字节布局：0x00..0x8f 为 36 条指令（144 字节），
+ *           0x88 是占位 b 指令（注入时 patch 回原入口），
+ *           0x90 起为 dylib 文件名字符串区。
+ */
+static const uint8_t s_guard_code[] = {
+    0xe0, 0x07, 0xbf, 0xa9, 0xff, 0x03, 0x04, 0xd1, 0x22, 0x00, 0x40, 0xf9, 0xe3, 0x03, 0x02, 0xaa,
+    0xe4, 0x03, 0x1f, 0xaa, 0x65, 0x14, 0x40, 0x38, 0xc5, 0x00, 0x00, 0x34, 0xbf, 0xbc, 0x00, 0x71,
+    0xa1, 0xff, 0xff, 0x54, 0xe4, 0x03, 0x03, 0xaa, 0x84, 0x04, 0x00, 0xd1, 0xfa, 0xff, 0xff, 0x17,
+    0x84, 0x02, 0x00, 0xb4, 0xe6, 0x03, 0x00, 0x91, 0xe3, 0x03, 0x02, 0xaa, 0x7f, 0x00, 0x04, 0xeb,
+    0x8c, 0x00, 0x00, 0x54, 0x65, 0x14, 0x40, 0x38, 0xc5, 0x14, 0x00, 0x38, 0xfc, 0xff, 0xff, 0x17,
+    0x07, 0x02, 0x00, 0x10, 0xe5, 0x14, 0x40, 0x38, 0xc5, 0x14, 0x00, 0x38, 0xc5, 0xff, 0xff, 0x35,
+    0xe0, 0x03, 0x00, 0x91, 0x01, 0x00, 0x80, 0xd2, 0xb0, 0x00, 0x80, 0xd2, 0x01, 0x10, 0x00, 0xd4,
+    0x1f, 0x00, 0x00, 0xf1, 0xcb, 0x00, 0x00, 0x54, 0xd0, 0x00, 0x80, 0xd2, 0x01, 0x10, 0x00, 0xd4,
+    0xff, 0x03, 0x04, 0x91, 0xe0, 0x07, 0xc1, 0xa8, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x20, 0xd4
+};
+#define GUARD_CODE_LEN  0x90u   /* 144 = 36 指令 */
+#define GUARD_JUMP_OFF  0x88u   /* 占位 b 指令 */
+#define GUARD_NAME_OFF  0x90u   /* dylib 文件名字符串起点 */
+
+/* entry_point_command (LC_MAIN) */
+typedef struct {
+    uint32_t cmd;
+    uint32_t cmdsize;
+    uint64_t entryoff;
+    uint64_t stacksize;
+} me_entry_point_command;
+
+static uint64_t me_read_u64(const uint8_t *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
+                          const char *dylibFileName,
+                          uint32_t *patchBackOff,
+                          MEDiagnostic *diag) {
+    if (!buf || !dylibFileName || !*dylibFileName) {
+        me_set_diag(diag, ME_ERR_NULL, "守卫参数为空");
+        return ME_ERR_NULL;
+    }
+    MEResult r = me_check_executable(buf, len, diag);
+    if (r != ME_OK) return r;
+
+    size_t nameLen = strlen(dylibFileName);
+    if (nameLen > 96) {
+        me_set_diag(diag, ME_ERR_INVALID_ARG, "dylib 文件名过长（最多 96 字节）");
+        return ME_ERR_INVALID_ARG;
+    }
+    uint32_t guardSize = me_align((uint32_t)(GUARD_NAME_OFF + nameLen + 1), 8);
+
+    me_mach_header_64 mh;
+    memcpy(&mh, buf, ME_HEADER_SIZE);
+    uint32_t ncmds = me_le32(mh.ncmds);
+    uint32_t sizeofcmds = me_le32(mh.sizeofcmds);
+
+    /* 找 LC_MAIN 与 __TEXT 段 fileoff */
+    uint8_t *mainCmd = NULL;
+    uint64_t origEntryoff = 0;
+    uint64_t textFileoff = 0;
+    uint8_t *p = (uint8_t *)buf + ME_HEADER_SIZE;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        if (p + ME_LC_SIZE > buf + len) break;
+        me_load_command lc;
+        memcpy(&lc, p, ME_LC_SIZE);
+        uint32_t cmd = me_le32(lc.cmd);
+        uint32_t cmdsize = me_le32(lc.cmdsize);
+        if (cmdsize < ME_LC_SIZE || p + cmdsize > buf + len) break;
+
+        if ((cmd & ~LC_REQ_DYLD) == LC_MAIN &&
+            cmdsize >= sizeof(me_entry_point_command)) {
+            mainCmd = p;
+            origEntryoff = me_read_u64(p + offsetof(me_entry_point_command, entryoff));
+        }
+        if (cmd == LC_SEGMENT_64 && cmdsize >= 72) {
+            const char *segname = (const char *)(p + 8);
+            if (strncmp(segname, "__TEXT", 7) == 0) {
+                textFileoff = me_read_u64(p + 40); /* segment_command_64.fileoff */
+            }
+        }
+        p += cmdsize;
+    }
+
+    if (!mainCmd) {
+        me_set_diag(diag, ME_ERR_NOT_FOUND, "未找到 LC_MAIN（入口点命令），无法植入守卫");
+        return ME_ERR_NOT_FOUND;
+    }
+
+    /* shellcode 落点：所有 load commands 末尾之后（8 字节对齐） */
+    uint64_t shellOff = ((uint64_t)ME_HEADER_SIZE + sizeofcmds + 7) & ~7ULL;
+    uint32_t firstData = me_find_first_data_offset(buf, len);
+    if (shellOff + guardSize > firstData) {
+        char msg[256];
+        uint64_t avail = shellOff < firstData ? (firstData - shellOff) : 0;
+        snprintf(msg, sizeof(msg),
+                 "Header padding 不足以容纳入口守卫：需要 %u 字节，可用 %llu 字节（首段数据偏移 %u）",
+                 guardSize, (unsigned long long)avail, firstData);
+        me_set_diag(diag, ME_ERR_NO_SPACE, msg);
+        return ME_ERR_NO_SPACE;
+    }
+    if (cap < shellOff + guardSize) {
+        me_set_diag(diag, ME_ERR_NO_SPACE, "缓冲区容量不足以容纳守卫代码");
+        return ME_ERR_NO_SPACE;
+    }
+
+    /* 写入 shellcode + 文件名 */
+    uint8_t *sc = (uint8_t *)buf + shellOff;
+    memcpy(sc, s_guard_code, GUARD_CODE_LEN);
+    memcpy(sc + GUARD_NAME_OFF, dylibFileName, nameLen);
+    sc[GUARD_NAME_OFF + nameLen] = '\0';
+
+    /*
+     * patch 占位 b 指令跳回原入口。
+     * 运行时：b 指令地址 = slide + vmaddr__TEXT + (shellOff + GUARD_JUMP_OFF - textFileoff)
+     *         原入口地址 = slide + vmaddr__TEXT + origEntryoff
+     * slide 与 vmaddr 抵消，delta = origEntryoff - shellOff - GUARD_JUMP_OFF + textFileoff
+     */
+    int64_t delta = (int64_t)origEntryoff - (int64_t)(shellOff + GUARD_JUMP_OFF)
+                    + (int64_t)textFileoff;
+    delta &= ~3LL; /* 向下取 4 对齐 */
+    int64_t imm = delta >> 2;
+    if (imm < -(1LL << 25) || imm > (1LL << 25) - 1) {
+        me_set_diag(diag, ME_ERR_OVERFLOW, "原入口距离过远，无法 patch 回跳");
+        return ME_ERR_OVERFLOW;
+    }
+    uint32_t bInstr = 0x14000000U | ((uint32_t)imm & 0x03FFFFFFU);
+    uint8_t *bPtr = sc + GUARD_JUMP_OFF;
+    bPtr[0] = (uint8_t)(bInstr & 0xff);
+    bPtr[1] = (uint8_t)((bInstr >> 8) & 0xff);
+    bPtr[2] = (uint8_t)((bInstr >> 16) & 0xff);
+    bPtr[3] = (uint8_t)((bInstr >> 24) & 0xff);
+
+    /* 篡改 LC_MAIN.entryoff 指向 shellcode */
+    uint64_t newEntryoff = shellOff - textFileoff;
+    uint8_t *entryField = mainCmd + offsetof(me_entry_point_command, entryoff);
+    entryField[0] = (uint8_t)(newEntryoff & 0xff);
+    entryField[1] = (uint8_t)((newEntryoff >> 8) & 0xff);
+    entryField[2] = (uint8_t)((newEntryoff >> 16) & 0xff);
+    entryField[3] = (uint8_t)((newEntryoff >> 24) & 0xff);
+    entryField[4] = (uint8_t)((newEntryoff >> 32) & 0xff);
+    entryField[5] = (uint8_t)((newEntryoff >> 40) & 0xff);
+    entryField[6] = (uint8_t)((newEntryoff >> 48) & 0xff);
+    entryField[7] = (uint8_t)((newEntryoff >> 56) & 0xff);
+
+    if (patchBackOff) *patchBackOff = (uint32_t)(shellOff + GUARD_JUMP_OFF);
+
+    char msg[512];
+    snprintf(msg, sizeof(msg),
+             "入口守卫已植入：shellcode @0x%llx（%u 字节，文件 %s），LC_MAIN 0x%llx -> 0x%llx，回跳 imm=%lld",
+             (unsigned long long)shellOff, guardSize, dylibFileName,
+             (unsigned long long)origEntryoff, (unsigned long long)newEntryoff,
+             (long long)imm);
+    me_set_diag(diag, ME_OK, msg);
     return ME_OK;
 }
