@@ -1,6 +1,5 @@
 name: Build IPAInjector
 
-# 触发条件：push / 手动触发 / PR
 on:
   push:
     branches: [ main, master ]
@@ -10,7 +9,6 @@ on:
 
 jobs:
   build:
-    # GitHub 提供的 macOS  runner 自带 Xcode，无需自己的 Mac
     runs-on: macos-latest
 
     steps:
@@ -20,26 +18,57 @@ jobs:
       - name: 选择 Xcode 版本
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
-      - name: 列出可用 SDK（诊断用）
-        run: xcodebuild -showsdks
+      - name: 安装 ldid（TrollStore 假签工具）
+        run: brew install ldid
 
-      - name: 编译（模拟器目标，无需签名证书）
+      - name: 编译真机无签名版本
         run: |
           xcodebuild \
             -project IPAInjector.xcodeproj \
             -scheme IPAInjector \
-            -sdk iphonesimulator \
-            -configuration Debug \
+            -sdk iphoneos \
+            -configuration Release \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             build
 
-      - name: 上传编译产物
+      - name: 假签并打包 IPA
+        run: |
+          set -e
+          APP="build/DerivedData/Build/Products/Release-iphoneos/IPAInjector.app"
+          echo "=== 产物架构 ==="
+          file "$APP/IPAInjector"
+          echo "=== 假签 Mach-O 文件 ==="
+          # 主二进制：优先 ldid 假签，失败则 ad-hoc 签名兜底
+          if command -v ldid >/dev/null 2>&1; then
+            ldid -S "$APP/IPAInjector"
+            echo "主二进制已用 ldid 假签"
+          else
+            codesign -s - --force "$APP/IPAInjector"
+            echo "主二进制已用 ad-hoc 签名"
+          fi
+          # 若有内嵌 dylib / framework 一并假签
+          find "$APP" -type f \( -name "*.dylib" \) -print 2>/dev/null | while read f; do
+            if command -v ldid >/dev/null 2>&1; then ldid -S "$f" || true; else codesign -s - --force "$f" || true; fi
+          done
+          echo "=== 打包标准 IPA ==="
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../IPAInjector.ipa Payload
+          cd ../..
+          echo "=== IPA 校验 ==="
+          unzip -t build/IPAInjector.ipa | tail -3
+          ls -lh build/IPAInjector.ipa
+
+      - name: 上传 IPA
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: IPAInjector-simulator-build
-          path: build/DerivedData/Build/Products/Debug-iphonesimulator/IPAInjector.app
+          name: IPAInjector-TrollStore-IPA
+          path: build/IPAInjector.ipa
           if-no-files-found: error
 
       - name: 上传构建日志（失败时）
