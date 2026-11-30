@@ -54,8 +54,10 @@ struct ProcessProgress {
 struct InjectOptions {
     var redundantCount: Int32 = 3
     var useDisguisedPath: Bool = false
-    var dylibFileName: String = "Guard.dylib"      // 放入 Frameworks 后的文件名
-    var installName: String = "@executable_path/Frameworks/Guard.dylib"
+    var dylibFileName: String = "Guard.dylib"      // 放入 App 根目录的文件名
+    // 用短路径：dylib 放在 App 根目录，@executable_path 即指向该目录。
+    // 27 字节，可写入绝大多数 dylib 的 LC_ID_DYLIB（原空间通常 >= 32 字节）。
+    var installName: String = "@executable_path/Guard.dylib"
 
     var disguisedPath: String = "@rpath/Frameworks/UIKit.framework/UIKit"
 }
@@ -116,11 +118,10 @@ final class IPAProcessor {
             progress(ProcessProgress(stage: .locating, fraction: 0.42,
                                      detail: "主程序：\(executable.lastPathComponent)"))
 
-            // 3) 准备 dylib：改 install name + 剥离签名，放入 Frameworks/
+            // 3) 准备 dylib：改 install name + 剥离签名，放入 App 根目录
+            //    放根目录可让 @executable_path/<文件名> 直接定位，路径更短更稳。
             progress(ProcessProgress(stage: .preparingLib, fraction: 0.5, detail: "正在处理 dylib…"))
-            let frameworksDir = appBundle.appendingPathComponent("Frameworks", isDirectory: true)
-            try fm.createDirectory(at: frameworksDir, withIntermediateDirectories: true)
-            let dylibDest = frameworksDir.appendingPathComponent(options.dylibFileName)
+            let dylibDest = appBundle.appendingPathComponent(options.dylibFileName)
 
             if fm.fileExists(atPath: dylibDest.path) {
                 try fm.removeItem(at: dylibDest)
@@ -143,7 +144,7 @@ final class IPAProcessor {
             progress(ProcessProgress(stage: .injecting, fraction: 0.65, detail: "正在注入加载命令…"))
             var cfg = MEInjectConfig()
             me_default_config(&cfg)
-            let loadPath = "@executable_path/Frameworks/\(options.dylibFileName)"
+            let loadPath = "@executable_path/\(options.dylibFileName)"
 
             var injectDiag = MEDiagnostic()
             let injectResult = loadPath.withCString { lp -> MEResult in

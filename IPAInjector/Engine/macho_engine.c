@@ -546,21 +546,42 @@ MEResult me_rewrite_dylib_id(uint8_t *buf, size_t len,
 
             char *str = (char *)p + off;
             size_t avail = lc.cmdsize - off;   /* 含尾部对齐填充 */
-            size_t need = strlen(newInstallName) + 1;
+
+            /* install name 智能降级：
+             * LC_ID_DYLIB 的字符串是原地覆盖，不能加长。若目标名字比可用空间长，
+             * 依次降级为 basename、短名 "G"，保证一定能写入。
+             * 注意：主程序是按注入的 LC_LOAD_DYLIB 路径定位 dylib 文件的，
+             * install name 只是 dylib 自身标识，降级不影响 dyld 加载。 */
+            const char *effective = newInstallName;
+            size_t need = strlen(effective) + 1;
             if (need > avail) {
-                char msg[256];
-                snprintf(msg, sizeof(msg),
-                         "新 install name 过长：需要 %zu 字节，可用 %zu 字节。请缩短命名。",
-                         need, avail);
-                me_set_diag(diag, ME_ERR_NO_SPACE, msg);
-                return ME_ERR_NO_SPACE;
+                const char *slash = strrchr(newInstallName, '/');
+                const char *base = slash ? (slash + 1) : newInstallName;
+                size_t baseNeed = strlen(base) + 1;
+                if (baseNeed <= avail && baseNeed > 1) {
+                    effective = base;
+                } else if (avail > 1) {
+                    effective = "G";
+                } else {
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "LC_ID_DYLIB 可用空间仅 %zu 字节，无法写入标识", avail);
+                    me_set_diag(diag, ME_ERR_NO_SPACE, msg);
+                    return ME_ERR_NO_SPACE;
+                }
+                need = strlen(effective) + 1;
             }
 
             memset(str, 0, avail);
-            memcpy(str, newInstallName, need);
+            memcpy(str, effective, need);
 
             char msg[512];
-            snprintf(msg, sizeof(msg), "install name 已改为 %s", newInstallName);
+            if (strcmp(effective, newInstallName) == 0) {
+                snprintf(msg, sizeof(msg), "install name 已改为 %s", effective);
+            } else {
+                snprintf(msg, sizeof(msg),
+                         "install name 空间不足，已降级为 %s（不影响加载）", effective);
+            }
             me_set_diag(diag, ME_OK, msg);
             return ME_OK;
         }
