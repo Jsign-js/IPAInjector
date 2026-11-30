@@ -23,11 +23,14 @@ struct ContentView: View {
     @State private var showDylibPicker = false
     @State private var showShare = false
 
+    @Environment(\.openURL) private var openURL
+
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 20) {
                     header
+                    contactSection
                     fileSection
                     configSection
                     actionSection
@@ -38,7 +41,7 @@ struct ContentView: View {
                 }
                 .padding()
             }
-            .navigationTitle("IPA 注入工具")
+            .navigationTitle("Dylib注入器")
             .navigationBarTitleDisplayMode(.inline)
         }
         .sheet(isPresented: $showIPAPicker) {
@@ -70,18 +73,49 @@ struct ContentView: View {
             Image(systemName: "shield.lefthalf.filled")
                 .font(.system(size: 44))
                 .foregroundColor(.blue)
-            Text("本地 IPA 授权加固")
+            Text("极速云 · 本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.7 · 全程在本机处理，不上传任何文件")
+            Text("v1.8 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                Text("当前版本 \(ver)")
+                Text("极速云出品 · 当前版本 \(ver)")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
         }
         .padding(.top, 8)
+    }
+
+    // MARK: 联系方式卡片（选择文件上方 / 版本描述下方）
+
+    private var contactSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ContactCard(icon: "message.fill", color: .green,
+                            title: "微信公众号", value: "极速云IOS") {
+                    copyToPasteboard("极速云IOS")
+                }
+                ContactCard(icon: "bubble.left.and.bubble.right.fill", color: .blue,
+                            title: "作者 QQ", value: "35671081") {
+                    copyToPasteboard("35671081")
+                }
+            }
+            HStack(spacing: 10) {
+                ContactCard(icon: "person.3.fill", color: .orange,
+                            title: "交流群", value: "692397089") {
+                    copyToPasteboard("692397089")
+                }
+                ContactCard(icon: "globe", color: .purple,
+                            title: "官网", value: "iossk.cn") {
+                    if let url = URL(string: "https://iossk.cn") { openURL(url) }
+                }
+            }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        UIPasteboard.general.string = text
     }
 
     // MARK: 文件选择
@@ -283,6 +317,41 @@ struct SectionCard<Content: View>: View {
         .padding()
         .background(Color(.secondarySystemBackground))
         .cornerRadius(12)
+    }
+}
+
+struct ContactCard: View {
+    let icon: String
+    let color: Color
+    let title: String
+    let value: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundColor(color)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text(value)
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            .background(Color(.secondarySystemBackground))
+            .cornerRadius(12)
+        }
+        .buttonStyle(.plain)
     }
 }
 

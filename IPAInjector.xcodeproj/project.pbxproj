@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D1A2B3C4E5F601234567890 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1B2A3D4E5F602345678901 /* Assets.xcassets */; };
 		EF6317E66AC944AB985FC9F2 /* IPAInjectorApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B421A89B13864548A0AC97FC /* IPAInjectorApp.swift */; };
 		C699F8FF98B046AC8ECC7E56 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1D56043A234BF8975D6D8C /* ContentView.swift */; };
 		C4DEC8C57DC846E4ACB7DA16 /* IPAProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52FC7C94A1934B34A4FA7D78 /* IPAProcessor.swift */; };
@@ -27,6 +28,7 @@
 		636B480FFB40451B9630F1A9 /* zip_engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zip_engine.c; sourceTree = "<group>"; };
 		33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "IPAInjector-Bridging-Header.h"; sourceTree = "<group>"; };
 		A67D0A998F6241DAA59FC5CF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C1B2A3D4E5F602345678901 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		19567E9CDE9E47CD84D2C133 /* IPAInjector.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IPAInjector.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -66,6 +68,7 @@
 				0AFEDE1DE26042CAAA438EB6 /* Engine */,
 				33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */,
 				A67D0A998F6241DAA59FC5CF /* Info.plist */,
+				C1B2A3D4E5F602345678901 /* Assets.xcassets */,
 			);
 			path = IPAInjector;
 			sourceTree = "<group>";
@@ -148,6 +151,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D1A2B3C4E5F601234567890 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -224,7 +228,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IPAInjector/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -232,11 +236,11 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.7;
+				MARKETING_VERSION = 1.8;
 				OTHER_LDFLAGS = (
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.yourcompany.ipainjector;
+				PRODUCT_BUNDLE_IDENTIFIER = dylib.jsign.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "IPAInjector/IPAInjector-Bridging-Header.h";
@@ -250,7 +254,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IPAInjector/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -258,11 +262,11 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.7;
+				MARKETING_VERSION = 1.8;
 				OTHER_LDFLAGS = (
 					"-lz",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.yourcompany.ipainjector;
+				PRODUCT_BUNDLE_IDENTIFIER = dylib.jsign.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "IPAInjector/IPAInjector-Bridging-Header.h";
