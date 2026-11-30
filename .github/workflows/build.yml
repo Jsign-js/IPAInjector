@@ -7,11 +7,15 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+# 同一分支新提交到达时，自动取消仍在排队/运行的旧任务，避免互相占用队列
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    # macos-14（Intel）队列通常比 macos-latest(arm64) 短，减少排队超时
-    runs-on: macos-14
-    timeout-minutes: 60
+    runs-on: macos-latest
+    timeout-minutes: 120
 
     steps:
       - name: Checkout 代码
