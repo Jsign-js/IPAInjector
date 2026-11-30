@@ -1,0 +1,51 @@
+name: Build IPAInjector
+
+# 触发条件：push / 手动触发 / PR
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # GitHub 提供的 macOS  runner 自带 Xcode，无需自己的 Mac
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout 代码
+        uses: actions/checkout@v4
+
+      - name: 选择 Xcode 版本
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: 列出可用 SDK（诊断用）
+        run: xcodebuild -showsdks
+
+      - name: 编译（模拟器目标，无需签名证书）
+        run: |
+          xcodebuild \
+            -project IPAInjector.xcodeproj \
+            -scheme IPAInjector \
+            -sdk iphonesimulator \
+            -configuration Debug \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: 上传编译产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPAInjector-simulator-build
+          path: build/DerivedData/Build/Products/Debug-iphonesimulator/IPAInjector.app
+          if-no-files-found: error
+
+      - name: 上传构建日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/
+          if-no-files-found: ignore

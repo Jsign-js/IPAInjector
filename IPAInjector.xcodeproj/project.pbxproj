@@ -1,0 +1,298 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		EF6317E66AC944AB985FC9F2 /* IPAInjectorApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B421A89B13864548A0AC97FC /* IPAInjectorApp.swift */; };
+		C699F8FF98B046AC8ECC7E56 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1D56043A234BF8975D6D8C /* ContentView.swift */; };
+		C4DEC8C57DC846E4ACB7DA16 /* IPAProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52FC7C94A1934B34A4FA7D78 /* IPAProcessor.swift */; };
+		E4E1E81AF695467E9DA47B13 /* engine_api.c in Sources */ = {isa = PBXBuildFile; fileRef = DBE5B8C1043B4CDF894D8121 /* engine_api.c */; };
+		A6B33723EB0A4F8DB5C3F7CF /* macho_engine.c in Sources */ = {isa = PBXBuildFile; fileRef = 4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */; };
+		4F12294D79CB4A78889067A4 /* zip_engine.c in Sources */ = {isa = PBXBuildFile; fileRef = 636B480FFB40451B9630F1A9 /* zip_engine.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B421A89B13864548A0AC97FC /* IPAInjectorApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPAInjectorApp.swift; sourceTree = "<group>"; };
+		DE1D56043A234BF8975D6D8C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		52FC7C94A1934B34A4FA7D78 /* IPAProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPAProcessor.swift; sourceTree = "<group>"; };
+		5C1168F8C3224C129A6DDD7F /* engine_api.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = engine_api.h; sourceTree = "<group>"; };
+		DBE5B8C1043B4CDF894D8121 /* engine_api.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = engine_api.c; sourceTree = "<group>"; };
+		47C5C520D0F74EC2B82959D0 /* macho_engine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = macho_engine.h; sourceTree = "<group>"; };
+		4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = macho_engine.c; sourceTree = "<group>"; };
+		3EBE95D9021A4412AD293831 /* zip_engine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zip_engine.h; sourceTree = "<group>"; };
+		636B480FFB40451B9630F1A9 /* zip_engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zip_engine.c; sourceTree = "<group>"; };
+		33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "IPAInjector-Bridging-Header.h"; sourceTree = "<group>"; };
+		A67D0A998F6241DAA59FC5CF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		19567E9CDE9E47CD84D2C133 /* IPAInjector.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IPAInjector.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2E8A18DC91C444938B9CD3A9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3EA603576FB346C0BC1707A9 = {
+			isa = PBXGroup;
+			children = (
+				8FD4148C087445DA9B2C1561 /* IPAInjector */,
+				878518F6EEC146D58A10E893 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		878518F6EEC146D58A10E893 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				19567E9CDE9E47CD84D2C133 /* IPAInjector.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		8FD4148C087445DA9B2C1561 /* IPAInjector */ = {
+			isa = PBXGroup;
+			children = (
+				B421A89B13864548A0AC97FC /* IPAInjectorApp.swift */,
+				DE1D56043A234BF8975D6D8C /* ContentView.swift */,
+				206210EF5FD145FF9C9D9236 /* Services */,
+				0AFEDE1DE26042CAAA438EB6 /* Engine */,
+				33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */,
+				A67D0A998F6241DAA59FC5CF /* Info.plist */,
+			);
+			path = IPAInjector;
+			sourceTree = "<group>";
+		};
+		206210EF5FD145FF9C9D9236 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				52FC7C94A1934B34A4FA7D78 /* IPAProcessor.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		0AFEDE1DE26042CAAA438EB6 /* Engine */ = {
+			isa = PBXGroup;
+			children = (
+				5C1168F8C3224C129A6DDD7F /* engine_api.h */,
+				DBE5B8C1043B4CDF894D8121 /* engine_api.c */,
+				47C5C520D0F74EC2B82959D0 /* macho_engine.h */,
+				4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */,
+				3EBE95D9021A4412AD293831 /* zip_engine.h */,
+				636B480FFB40451B9630F1A9 /* zip_engine.c */,
+			);
+			path = Engine;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		16F5FE795728473689A1F624 /* IPAInjector */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4615A7BC0D29416BA10E241E /* Build configuration list for PBXNativeTarget "IPAInjector" */;
+			buildPhases = (
+				0C81D13EFEF748F6995BA349 /* Sources */,
+				2E8A18DC91C444938B9CD3A9 /* Frameworks */,
+				7A07D0D0F84E48C49DEC1671 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = IPAInjector;
+			productName = IPAInjector;
+			productReference = 19567E9CDE9E47CD84D2C133 /* IPAInjector.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9BA6840D5D874A188181E9DC /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					16F5FE795728473689A1F624 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = B5E17193E15D4ABE9E5C4433 /* Build configuration list for PBXProject "IPAInjector" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 3EA603576FB346C0BC1707A9;
+			productRefGroup = 878518F6EEC146D58A10E893 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				16F5FE795728473689A1F624 /* IPAInjector */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7A07D0D0F84E48C49DEC1671 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0C81D13EFEF748F6995BA349 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EF6317E66AC944AB985FC9F2 /* IPAInjectorApp.swift in Sources */,
+				C699F8FF98B046AC8ECC7E56 /* ContentView.swift in Sources */,
+				C4DEC8C57DC846E4ACB7DA16 /* IPAProcessor.swift in Sources */,
+				E4E1E81AF695467E9DA47B13 /* engine_api.c in Sources */,
+				A6B33723EB0A4F8DB5C3F7CF /* macho_engine.c in Sources */,
+				4F12294D79CB4A78889067A4 /* zip_engine.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1EEBFCC5E0DE4F62BCB71893 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		F240D373C7A2466C99967B5F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		17453D489BB841BD81628DC3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = IPAInjector/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.yourcompany.ipainjector;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "IPAInjector/IPAInjector-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		99ADFA483CC24554A87A34FB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = IPAInjector/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-lz",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.yourcompany.ipainjector;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "IPAInjector/IPAInjector-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B5E17193E15D4ABE9E5C4433 /* Build configuration list for PBXProject "IPAInjector" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1EEBFCC5E0DE4F62BCB71893 /* Debug */,
+				F240D373C7A2466C99967B5F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4615A7BC0D29416BA10E241E /* Build configuration list for PBXNativeTarget "IPAInjector" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				17453D489BB841BD81628DC3 /* Debug */,
+				99ADFA483CC24554A87A34FB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9BA6840D5D874A188181E9DC /* Project object */;
+}
