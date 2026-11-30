@@ -706,6 +706,14 @@ static const uint8_t s_guard_code[] = {
 #define GUARD_PRIV_OFF  0x11cu  /* "/private\0" 固定常量 */
 #define GUARD_NAME_OFF  0x125u  /* dylib 文件名字符串起点（C 引擎写入） */
 
+/*
+ * 牺牲填充区：shellcode 起点相对 load commands 末尾向后偏移这段距离。
+ * 真机实测：全能签重签时会向 lcs 末尾追加一条 LC_CODE_SIGNATURE（cmd=0x1d,cmdsize=16），
+ * 若 shellcode 紧贴 lcs 末尾，其头部会被该命令覆盖，跳转后执行无效指令触发 SIGILL。
+ * 预留 0x200 字节让签名命令落在填充区，shellcode 与 LC_MAIN.entryoff 均不受影响。
+ */
+#define GUARD_GAP       0x200u  /* 512 字节牺牲填充区 */
+
 /* entry_point_command (LC_MAIN) */
 typedef struct {
     uint32_t cmd;
@@ -775,15 +783,21 @@ MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
         return ME_ERR_NOT_FOUND;
     }
 
-    /* shellcode 落点：所有 load commands 末尾之后（8 字节对齐） */
-    uint64_t shellOff = ((uint64_t)ME_HEADER_SIZE + sizeofcmds + 7) & ~7ULL;
+    /*
+     * shellcode 落点：所有 load commands 末尾 + 牺牲填充区（8 字节对齐）。
+     * 留出 GUARD_GAP 是为了吸收全能签重签时追加的 LC_CODE_SIGNATURE 等命令，
+     * 避免签名命令覆盖 shellcode 头部（真机 SIGILL 根因）。
+     */
+    uint64_t lcsEnd = ((uint64_t)ME_HEADER_SIZE + sizeofcmds + 7) & ~7ULL;
+    uint64_t shellOff = lcsEnd + GUARD_GAP;
     uint32_t firstData = me_find_first_data_offset(buf, len);
     if (shellOff + guardSize > firstData) {
-        char msg[256];
-        uint64_t avail = shellOff < firstData ? (firstData - shellOff) : 0;
+        char msg[512];
+        uint64_t avail = lcsEnd < firstData ? (firstData - lcsEnd) : 0;
         snprintf(msg, sizeof(msg),
-                 "Header padding 不足以容纳入口守卫：需要 %u 字节，可用 %llu 字节（首段数据偏移 %u）",
-                 guardSize, (unsigned long long)avail, firstData);
+                 "Header padding 不足以容纳入口守卫（含 %u 字节签名牺牲区）：需要 %u 字节，可用 %llu 字节（首段数据偏移 %u）",
+                 GUARD_GAP, (unsigned int)(GUARD_GAP + guardSize),
+                 (unsigned long long)avail, firstData);
         me_set_diag(diag, ME_ERR_NO_SPACE, msg);
         return ME_ERR_NO_SPACE;
     }

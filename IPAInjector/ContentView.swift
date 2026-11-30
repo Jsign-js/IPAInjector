@@ -72,7 +72,7 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.6 · 全程在本机处理，不上传任何文件")
+            Text("v1.7 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
