@@ -41,15 +41,15 @@ struct ContentView: View {
             .navigationTitle("IPA 注入工具")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .fileImporter(isPresented: $showIPAPicker,
-                      allowedContentTypes: [.item],
-                      allowsMultipleSelection: false) { result in
-            handleImport(result, expectedExt: "ipa") { self.ipaURL = $0 }
+        .sheet(isPresented: $showIPAPicker) {
+            DocumentPicker(contentTypes: [.data]) { url in
+                self.handlePickedURL(url, expectedExt: "ipa") { self.ipaURL = $0 }
+            }
         }
-        .fileImporter(isPresented: $showDylibPicker,
-                      allowedContentTypes: [.item],
-                      allowsMultipleSelection: false) { result in
-            handleImport(result, expectedExt: "dylib") { self.dylibURL = $0 }
+        .sheet(isPresented: $showDylibPicker) {
+            DocumentPicker(contentTypes: [.data]) { url in
+                self.handlePickedURL(url, expectedExt: "dylib") { self.dylibURL = $0 }
+            }
         }
         .sheet(isPresented: $showShare) {
             if let url = outputURL {
@@ -72,9 +72,14 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("本地 IPA 授权加固")
                 .font(.headline)
-            Text("全程在本机处理，不上传任何文件")
+            Text("v1.1 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
+            if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+                Text("当前版本 \(ver)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
         }
         .padding(.top, 8)
     }
@@ -197,39 +202,24 @@ struct ContentView: View {
 
     // MARK: 逻辑
 
-    private func handleImport(_ result: Result<[URL], Error>,
-                              expectedExt: String,
-                              assign: (URL) -> Void) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            // 手动校验扩展名（因为 iOS 不注册 .ipa/.dylib 的 UTType，
-            // 用 UTType(filenameExtension:) 会返回 nil 导致崩溃或文件置灰）
-            let ext = url.pathExtension.lowercased()
-            guard ext == expectedExt.lowercased() else {
-                errorText = "文件类型不对：请选择 .\(expectedExt) 文件，但你选的是 .\(ext.isEmpty ? "无扩展名" : ext)"
-                showError = true
-                return
-            }
-            // 获取 security scope 访问权
-            guard url.startAccessingSecurityScopedResource() else {
-                errorText = "无法访问所选文件，请重试"
-                showError = true
-                return
-            }
-            defer { url.stopAccessingSecurityScopedResource() }
-            let fm = FileManager.default
-            let temp = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent(UUID().uuidString + "." + ext)
-            do {
-                try fm.copyItem(at: url, to: temp)
-                assign(temp)
-            } catch {
-                errorText = "导入失败：\(error.localizedDescription)"
-                showError = true
-            }
-        case .failure(let err):
-            errorText = "选择失败：\(err.localizedDescription)"
+    private func handlePickedURL(_ url: URL,
+                                 expectedExt: String,
+                                 assign: (URL) -> Void) {
+        // asCopy:true 已由系统把文件复制到沙盒临时目录，url 可直接读取
+        let ext = url.pathExtension.lowercased()
+        guard ext == expectedExt.lowercased() else {
+            errorText = "文件类型不对：请选择 .\(expectedExt) 文件，但你选的是 .\(ext.isEmpty ? "无扩展名" : ext)"
+            showError = true
+            return
+        }
+        let fm = FileManager.default
+        let temp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(UUID().uuidString + "." + ext)
+        do {
+            try fm.copyItem(at: url, to: temp)
+            assign(temp)
+        } catch {
+            errorText = "导入失败：\(error.localizedDescription)"
             showError = true
         }
     }
@@ -319,4 +309,42 @@ struct ActivityShareView: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// 用系统原生 UIDocumentPickerViewController 选择文件。
+/// - 采用 asCopy:true：系统自动把选中文件复制到 App 临时目录，返回的 URL 可直接读取，
+///   无需 security scope，规避 .fileImporter 在部分 iOS 版本上类型匹配失效的问题。
+/// - contentTypes 用 public.data：匹配所有普通文件（含 .ipa / .dylib），再由回调按扩展名校验。
+struct DocumentPicker: UIViewControllerRepresentable {
+    let contentTypes: [UTType]
+    let onPick: (URL) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        picker.modalPresentationStyle = .formSheet
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick)
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            onPick(url)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            // 用户取消，sheet 会随 isPresented 置 false 自动关闭
+        }
+    }
 }
