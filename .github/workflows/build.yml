@@ -9,7 +9,9 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # macos-14（Intel）队列通常比 macos-latest(arm64) 短，减少排队超时
+    runs-on: macos-14
+    timeout-minutes: 60
 
     steps:
       - name: Checkout 代码
