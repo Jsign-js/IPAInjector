@@ -42,14 +42,14 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .fileImporter(isPresented: $showIPAPicker,
-                      allowedContentTypes: [UTType(filenameExtension: "ipa")!],
+                      allowedContentTypes: [.item],
                       allowsMultipleSelection: false) { result in
-            handleImport(result) { self.ipaURL = $0 }
+            handleImport(result, expectedExt: "ipa") { self.ipaURL = $0 }
         }
         .fileImporter(isPresented: $showDylibPicker,
-                      allowedContentTypes: [UTType(filenameExtension: "dylib")!],
+                      allowedContentTypes: [.item],
                       allowsMultipleSelection: false) { result in
-            handleImport(result) { self.dylibURL = $0 }
+            handleImport(result, expectedExt: "dylib") { self.dylibURL = $0 }
         }
         .sheet(isPresented: $showShare) {
             if let url = outputURL {
@@ -197,16 +197,30 @@ struct ContentView: View {
 
     // MARK: 逻辑
 
-    private func handleImport(_ result: Result<[URL], Error>, assign: (URL) -> Void) {
+    private func handleImport(_ result: Result<[URL], Error>,
+                              expectedExt: String,
+                              assign: (URL) -> Void) {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
+            // 手动校验扩展名（因为 iOS 不注册 .ipa/.dylib 的 UTType，
+            // 用 UTType(filenameExtension:) 会返回 nil 导致崩溃或文件置灰）
+            let ext = url.pathExtension.lowercased()
+            guard ext == expectedExt.lowercased() else {
+                errorText = "文件类型不对：请选择 .\(expectedExt) 文件，但你选的是 .\(ext.isEmpty ? "无扩展名" : ext)"
+                showError = true
+                return
+            }
             // 获取 security scope 访问权
-            guard url.startAccessingSecurityScopedResource() else { return }
+            guard url.startAccessingSecurityScopedResource() else {
+                errorText = "无法访问所选文件，请重试"
+                showError = true
+                return
+            }
+            defer { url.stopAccessingSecurityScopedResource() }
             let fm = FileManager.default
             let temp = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent(url.lastPathComponent)
-            try? fm.removeItem(at: temp)
+                .appendingPathComponent(UUID().uuidString + "." + ext)
             do {
                 try fm.copyItem(at: url, to: temp)
                 assign(temp)
@@ -214,7 +228,6 @@ struct ContentView: View {
                 errorText = "导入失败：\(error.localizedDescription)"
                 showError = true
             }
-            url.stopAccessingSecurityScopedResource()
         case .failure(let err):
             errorText = "选择失败：\(err.localizedDescription)"
             showError = true
