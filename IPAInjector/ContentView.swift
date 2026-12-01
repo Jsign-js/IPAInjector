@@ -344,7 +344,9 @@ struct ContentView: View {
                         username: self.currentUser?.username ?? "",
                         free_left: check.free_left,
                         coins: check.coins,
-                        total_injects: (self.currentUser?.total_injects ?? 0) + 1
+                        total_injects: (self.currentUser?.total_injects ?? 0) + 1,
+                        email: self.currentUser?.email,
+                        email_verified: self.currentUser?.email_verified
                     )
                     self.logLines.append("[预检] 扣费成功，已获得注入许可")
                 }

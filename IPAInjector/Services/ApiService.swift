@@ -16,6 +16,8 @@ struct APIUser: Codable {
     let free_left: Int
     let coins: Int
     let total_injects: Int
+    let email: String?
+    let email_verified: Int?
 }
 
 struct InjectCheckResult: Codable {
@@ -109,12 +111,20 @@ final class ApiService {
 
     // MARK: 业务接口
 
-    /// 注册并自动登录，返回用户信息
+    /// 发送邮箱验证码（仅 QQ 邮箱）
+    func sendCode(email: String) async throws {
+        struct S: Codable { let sent: Bool }
+        let _: S = try await request("/api/send-code", method: "POST",
+                                     body: ["email": email], auth: false)
+    }
+
+    /// 注册并自动登录（强制 QQ 邮箱 + 验证码），返回用户信息
     @discardableResult
-    func register(username: String, password: String) async throws -> APIUser {
+    func register(username: String, password: String, email: String, code: String) async throws -> APIUser {
         struct D: Codable { let token: String; let user: APIUser }
         let d: D = try await request("/api/register", method: "POST",
-                                     body: ["username": username, "password": password], auth: false)
+                                     body: ["username": username, "password": password,
+                                            "email": email, "code": code], auth: false)
         token = d.token
         return d.user
     }
