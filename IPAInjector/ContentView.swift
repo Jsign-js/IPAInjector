@@ -22,10 +22,31 @@ struct ContentView: View {
     @State private var showIPAPicker = false
     @State private var showDylibPicker = false
     @State private var showShare = false
+    @State private var showRedeem = false
+
+    // 计费账户状态
+    @State private var currentUser: APIUser?
+    @State private var currentTicket: String?
 
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        // 未登录：先显示登录页
+        if currentUser == nil {
+            NavigationView {
+                LoginView { user in
+                    self.currentUser = user
+                }
+                .navigationTitle("登录")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        } else {
+            mainContent
+        }
+    }
+
+    /// 登录后的主界面（原注入界面）
+    private var mainContent: some View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 20) {
@@ -43,6 +64,12 @@ struct ContentView: View {
             }
             .navigationTitle("Dylib注入器")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("退出") { ApiService.shared.logout(); currentUser = nil }
+                        .font(.caption)
+                }
+            }
         }
         .sheet(isPresented: $showIPAPicker) {
             DocumentPicker(contentTypes: [.data]) { url in
@@ -58,6 +85,12 @@ struct ContentView: View {
             if let url = outputURL {
                 ActivityShareView(items: [url])
             }
+        }
+        .sheet(isPresented: $showRedeem) {
+            RedeemSheet(onDone: { user in
+                self.currentUser = user
+                self.showRedeem = false
+            })
         }
         .alert("处理失败", isPresented: $showError) {
             Button("知道了", role: .cancel) {}
@@ -75,7 +108,7 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("极速云 · 本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.8 · 全程在本机处理，不上传任何文件")
+            Text("v1.9 · 全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -83,8 +116,40 @@ struct ContentView: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
+            // 账户余额卡片
+            if let user = currentUser {
+                HStack(spacing: 12) {
+                    balanceBadge(icon: "ticket", title: "免费", value: "\(user.free_left) 次", color: .blue)
+                    balanceBadge(icon: "bitcoinsign.circle", title: "金币", value: "\(user.coins)", color: .orange)
+                    Button {
+                        showRedeem = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("兑换")
+                        }
+                        .font(.caption).fontWeight(.semibold)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Color.green.opacity(0.15))
+                        .foregroundColor(.green)
+                        .cornerRadius(10)
+                    }
+                }
+                .padding(.top, 4)
+            }
         }
         .padding(.top, 8)
+    }
+
+    private func balanceBadge(icon: String, title: String, value: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.caption)
+            Text("\(title) \(value)").font(.caption).fontWeight(.semibold)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(color.opacity(0.15))
+        .foregroundColor(color)
+        .cornerRadius(10)
     }
 
     // MARK: 联系方式卡片（选择文件上方 / 版本描述下方）
@@ -263,37 +328,81 @@ struct ContentView: View {
 
     private func startProcess() {
         guard let ipa = ipaURL, let dylib = dylibURL else { return }
+        // ===== 第一步：服务端预检扣费（免费次数或金币），拿到一次性票据才开始注入 =====
         isProcessing = true
         outputURL = nil
         logLines = []
+        logLines.append("[预检] 正在向服务器校验使用次数...")
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task {
             do {
-                let result = try IPAProcessor.process(
-                    ipaURL: ipa, dylibURL: dylib, options: options
-                ) { p in
-                    DispatchQueue.main.async {
-                        self.progress = p
-                        self.logLines.append("[\(p.stage.rawValue)] \(p.detail)")
-                    }
+                let check = try await ApiService.shared.injectCheck()
+                await MainActor.run {
+                    self.currentTicket = check.ticket
+                    self.currentUser = APIUser(
+                        id: self.currentUser?.id ?? 0,
+                        username: self.currentUser?.username ?? "",
+                        free_left: check.free_left,
+                        coins: check.coins,
+                        total_injects: (self.currentUser?.total_injects ?? 0) + 1
+                    )
+                    self.logLines.append("[预检] 扣费成功，已获得注入许可")
                 }
-                DispatchQueue.main.async {
-                    self.outputURL = result
-                    self.isProcessing = false
-                }
-            } catch let err as ProcessError {
-                DispatchQueue.main.async {
-                    self.errorText = err.description
-                    self.showError = true
-                    self.isProcessing = false
-                    self.logLines.append("错误：\(err.description)")
-                }
+                await runInjection(ipa: ipa, dylib: dylib)
             } catch {
-                DispatchQueue.main.async {
+                await MainActor.run {
+                    self.isProcessing = false
                     self.errorText = error.localizedDescription
                     self.showError = true
-                    self.isProcessing = false
+                    self.logLines.append("错误：\(error.localizedDescription)")
                 }
+            }
+        }
+    }
+
+    /// 真正的注入流程（预检通过后调用）；失败时凭票据回滚扣费
+    private func runInjection(ipa: URL, dylib: URL) async {
+        do {
+            let result = try IPAProcessor.process(
+                ipaURL: ipa, dylibURL: dylib, options: options
+            ) { p in
+                DispatchQueue.main.async {
+                    self.progress = p
+                    self.logLines.append("[\(p.stage.rawValue)] \(p.detail)")
+                }
+            }
+            DispatchQueue.main.async {
+                self.outputURL = result
+                self.isProcessing = false
+                self.currentTicket = nil
+                self.refreshBalance()
+            }
+        } catch let err as ProcessError {
+            await handleInjectionError(err.description)
+        } catch {
+            await handleInjectionError(error.localizedDescription)
+        }
+    }
+
+    private func handleInjectionError(_ msg: String) async {
+        // 注入失败：回滚本次扣费
+        if let ticket = currentTicket {
+            await ApiService.shared.injectRollback(ticket: ticket, reason: "注入失败")
+        }
+        DispatchQueue.main.async {
+            self.currentTicket = nil
+            self.errorText = msg + "\n（本次消耗已自动返还）"
+            self.showError = true
+            self.isProcessing = false
+            self.logLines.append("错误：\(msg)")
+        }
+        refreshBalance()
+    }
+
+    private func refreshBalance() {
+        Task {
+            if let user = try? await ApiService.shared.me() {
+                await MainActor.run { self.currentUser = user }
             }
         }
     }
@@ -352,6 +461,54 @@ struct ContactCard: View {
             .cornerRadius(12)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 卡密兑换弹窗
+
+struct RedeemSheet: View {
+    @State private var code = ""
+    @State private var isLoading = false
+    @State private var message = ""
+    @Environment(\.dismiss) private var dismiss
+    var onDone: (APIUser) -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text("兑换金币").font(.title3).fontWeight(.bold)
+            Text("输入卡密兑换金币，卡密可从官方渠道购买")
+                .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
+            TextField("XXXX-XXXX", text: $code)
+                .textFieldStyle(.roundedBorder)
+                .autocapitalization(.allCharacters)
+                .disableAutocorrection(true)
+            if !message.isEmpty {
+                Text(message).font(.footnote)
+                    .foregroundColor(message.contains("成功") ? .green : .red)
+                    .multilineTextAlignment(.center)
+            }
+            Button {
+                isLoading = true; message = ""
+                Task {
+                    do {
+                        let r = try await ApiService.shared.redeem(code: code)
+                        await MainActor.run { onDone(r.user) }
+                    } catch {
+                        await MainActor.run {
+                            message = error.localizedDescription
+                            isLoading = false
+                        }
+                    }
+                }
+            } label: {
+                if isLoading { ProgressView().tint(.white).frame(maxWidth: .infinity) }
+                else { Text("确认兑换").frame(maxWidth: .infinity) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(code.isEmpty || isLoading)
+            Button("取消", role: .cancel) { dismiss() }
+        }
+        .padding()
     }
 }
 

@@ -1,0 +1,158 @@
+//
+//  ApiService.swift
+//  IPAInjector
+//
+//  计费服务端对接：注册/登录/余额/注入预检扣费/失败回滚/卡密兑换。
+//  服务端为 Go（DylibPayServer），接口返回 {"ok":true,"data":{...}} 或 {"ok":false,"error":"..."}
+//
+
+import Foundation
+
+// MARK: - 数据模型
+
+struct APIUser: Codable {
+    let id: Int
+    let username: String
+    let free_left: Int
+    let coins: Int
+    let total_injects: Int
+}
+
+struct InjectCheckResult: Codable {
+    let ticket: String
+    let free_left: Int
+    let coins: Int
+}
+
+struct RedeemResult: Codable {
+    let coins_added: Int
+    let user: APIUser
+}
+
+struct APIEnvelope<T: Codable>: Codable {
+    let ok: Bool
+    let data: T?
+    let error: String?
+}
+
+enum APIError: Error, LocalizedError {
+    case server(String)
+    case badResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .server(let msg): return msg
+        case .badResponse: return "服务器响应异常，请稍后重试"
+        }
+    }
+}
+
+// MARK: - 服务
+
+final class ApiService {
+
+    static let shared = ApiService()
+
+    /// ⚠️ 部署服务端后改成你的服务器地址（含端口）。正式上线务必用 https。
+    static let baseURL = "http://xs.iossk.cn:8080"
+
+    private let session: URLSession
+
+    private init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 30
+        session = URLSession(configuration: cfg)
+    }
+
+    // MARK: token 存储（UserDefaults 足够；如需更高安全可迁 Keychain）
+
+    var token: String? {
+        get { UserDefaults.standard.string(forKey: "dylibpay_token") }
+        set {
+            if let v = newValue { UserDefaults.standard.set(v, forKey: "dylibpay_token") }
+            else { UserDefaults.standard.removeObject(forKey: "dylibpay_token") }
+        }
+    }
+    var isLoggedIn: Bool { token != nil }
+
+    // MARK: 请求核心
+
+    private func request<T: Codable>(_ path: String,
+                                     method: String = "GET",
+                                     body: [String: Any]? = nil,
+                                     auth: Bool = true) async throws -> T {
+        guard let url = URL(string: Self.baseURL + path) else { throw APIError.badResponse }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if auth, let t = token { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        if let body = body {
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            throw APIError.server("无法连接服务器，请检查网络\n(\(error.localizedDescription))")
+        }
+        guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }
+        if http.statusCode == 401 { throw APIError.server("登录已过期，请重新登录") }
+        if http.statusCode >= 500 { throw APIError.server("服务器异常(\(http.statusCode))，请稍后重试") }
+        let env = try? JSONDecoder().decode(APIEnvelope<T>.self, from: data)
+        guard let env = env else { throw APIError.badResponse }
+        guard env.ok, let payload = env.data else {
+            throw APIError.server(env.error ?? "操作失败")
+        }
+        return payload
+    }
+
+    // MARK: 业务接口
+
+    /// 注册并自动登录，返回用户信息
+    @discardableResult
+    func register(username: String, password: String) async throws -> APIUser {
+        struct D: Codable { let token: String; let user: APIUser }
+        let d: D = try await request("/api/register", method: "POST",
+                                     body: ["username": username, "password": password], auth: false)
+        token = d.token
+        return d.user
+    }
+
+    /// 登录
+    @discardableResult
+    func login(username: String, password: String) async throws -> APIUser {
+        struct D: Codable { let token: String; let user: APIUser }
+        let d: D = try await request("/api/login", method: "POST",
+                                     body: ["username": username, "password": password], auth: false)
+        token = d.token
+        return d.user
+    }
+
+    /// 查询余额
+    @discardableResult
+    func me() async throws -> APIUser {
+        try await request("/api/me")
+    }
+
+    /// 注入预检：服务端判定免费/扣金币，返回一次性票据
+    @discardableResult
+    func injectCheck() async throws -> InjectCheckResult {
+        try await request("/api/inject/check", method: "POST", body: [:])
+    }
+
+    /// 注入失败回滚（凭票据返还本次扣费）
+    func injectRollback(ticket: String, reason: String) async {
+        struct Empty: Codable {}
+        let _: Empty? = try? await request("/api/inject/rollback", method: "POST",
+                                           body: ["ticket": ticket, "reason": reason])
+    }
+
+    /// 卡密兑换金币
+    @discardableResult
+    func redeem(code: String) async throws -> RedeemResult {
+        try await request("/api/redeem", method: "POST", body: ["code": code])
+    }
+
+    func logout() { token = nil }
+}
