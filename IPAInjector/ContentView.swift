@@ -27,6 +27,7 @@ struct ContentView: View {
     // 计费账户状态
     @State private var currentUser: APIUser?
     @State private var currentTicket: String?
+    @State private var buyURL = ""
 
     @Environment(\.openURL) private var openURL
 
@@ -86,12 +87,14 @@ struct ContentView: View {
                 ActivityShareView(items: [url])
             }
         }
-        .sheet(isPresented: $showRedeem) {
-            RedeemSheet(onDone: { user in
-                self.currentUser = user
-                self.showRedeem = false
-            })
+        .overlay {
+            if showRedeem {
+                RedeemDialog(buyURL: buyURL,
+                             onDone: { user in self.currentUser = user },
+                             onDismiss: { self.showRedeem = false })
+            }
         }
+        .onAppear { loadConfig() }
         .alert("处理失败", isPresented: $showError) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -108,7 +111,7 @@ struct ContentView: View {
                 .foregroundColor(.blue)
             Text("极速云 · 本地 IPA 授权加固")
                 .font(.headline)
-            Text("v1.9 · 全程在本机处理，不上传任何文件")
+            Text("全程在本机处理，不上传任何文件")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -133,6 +136,21 @@ struct ContentView: View {
                         .background(Color.green.opacity(0.15))
                         .foregroundColor(.green)
                         .cornerRadius(10)
+                    }
+                    if !buyURL.isEmpty, let url = URL(string: buyURL) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "cart.fill")
+                                Text("购买").font(.caption.weight(.semibold))
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Color.orange.opacity(0.15))
+                            .foregroundColor(.orange)
+                            .cornerRadius(10)
+                        }
                     }
                 }
                 .padding(.top, 4)
@@ -408,6 +426,15 @@ struct ContentView: View {
             }
         }
     }
+
+    /// 读取服务端公开配置（购卡地址等）
+    private func loadConfig() {
+        Task {
+            if let c = try? await ApiService.shared.serverConfig() {
+                await MainActor.run { self.buyURL = c.buy_url ?? "" }
+            }
+        }
+    }
 }
 
 // MARK: - 组件
@@ -468,49 +495,100 @@ struct ContactCard: View {
 
 // MARK: - 卡密兑换弹窗
 
-struct RedeemSheet: View {
+/// 紧凑型兑换弹窗（居中卡片 + 半透明遮罩，替代原先的大 sheet）
+struct RedeemDialog: View {
+    var buyURL: String
     @State private var code = ""
     @State private var isLoading = false
     @State private var message = ""
-    @Environment(\.dismiss) private var dismiss
+    @State private var messageOK = false
+    @Environment(\.openURL) private var openURL
     var onDone: (APIUser) -> Void
+    var onDismiss: () -> Void
 
     var body: some View {
-        VStack(spacing: 18) {
-            Text("兑换金币").font(.title3).fontWeight(.bold)
-            Text("输入卡密兑换金币，卡密可从官方渠道购买")
-                .font(.caption).foregroundColor(.secondary).multilineTextAlignment(.center)
-            TextField("XXXX-XXXX", text: $code)
-                .textFieldStyle(.roundedBorder)
-                .autocapitalization(.allCharacters)
-                .disableAutocorrection(true)
-            if !message.isEmpty {
-                Text(message).font(.footnote)
-                    .foregroundColor(message.contains("成功") ? .green : .red)
-                    .multilineTextAlignment(.center)
-            }
-            Button {
-                isLoading = true; message = ""
-                Task {
-                    do {
-                        let r = try await ApiService.shared.redeem(code: code)
-                        await MainActor.run { onDone(r.user) }
-                    } catch {
-                        await MainActor.run {
-                            message = error.localizedDescription
-                            isLoading = false
-                        }
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+                .onTapGesture { onDismiss() }
+
+            VStack(spacing: 14) {
+                HStack {
+                    Text("兑换金币").font(.headline)
+                    Spacer()
+                    Button { onDismiss() } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                     }
                 }
-            } label: {
-                if isLoading { ProgressView().tint(.white).frame(maxWidth: .infinity) }
-                else { Text("确认兑换").frame(maxWidth: .infinity) }
+
+                Text("输入卡密兑换金币")
+                    .font(.caption).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                TextField("XXXX-XXXX", text: $code)
+                    .textFieldStyle(.roundedBorder)
+                    .autocapitalization(.allCharacters)
+                    .disableAutocorrection(true)
+
+                if !message.isEmpty {
+                    Text(message).font(.footnote)
+                        .foregroundColor(messageOK ? .green : .red)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        redeem()
+                    } label: {
+                        if isLoading { ProgressView().tint(.white).frame(maxWidth: .infinity) }
+                        else { Text("确认兑换").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(code.isEmpty || isLoading)
+
+                    if !buyURL.isEmpty, let url = URL(string: buyURL) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Text("购买").font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                    }
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(code.isEmpty || isLoading)
-            Button("取消", role: .cancel) { dismiss() }
+            .padding(20)
+            .frame(maxWidth: 340)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .cornerRadius(18)
+            .shadow(color: .black.opacity(0.2), radius: 20, y: 8)
+            .padding(.horizontal, 32)
         }
-        .padding()
+    }
+
+    private func redeem() {
+        isLoading = true; message = ""
+        Task {
+            do {
+                let r = try await ApiService.shared.redeem(code: code)
+                await MainActor.run {
+                    messageOK = true
+                    message = "兑换成功 +\(r.coins_added) 金币"
+                    isLoading = false
+                    onDone(r.user)
+                }
+                // 成功提示短暂停留后自动关闭
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                await MainActor.run { onDismiss() }
+            } catch {
+                await MainActor.run {
+                    messageOK = false
+                    message = error.localizedDescription
+                    isLoading = false
+                }
+            }
+        }
     }
 }
 

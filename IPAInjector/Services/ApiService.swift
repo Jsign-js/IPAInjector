@@ -31,6 +31,20 @@ struct RedeemResult: Codable {
     let user: APIUser
 }
 
+struct ServerConfig: Codable {
+    let cost_per_inject: Int?
+    let free_quota: Int?
+    let email_required: Bool?
+    let allowed_domains: String?
+    let buy_url: String?
+}
+
+struct SendCodeResult: Codable {
+    let sent: Bool
+    let ttl: Int?
+    let interval: Int?
+}
+
 struct APIEnvelope<T: Codable>: Codable {
     let ok: Bool
     let data: T?
@@ -111,11 +125,29 @@ final class ApiService {
 
     // MARK: 业务接口
 
-    /// 发送邮箱验证码（仅 QQ 邮箱）
+    /// 读取服务端公开配置（含购卡地址 buy_url）
+    @discardableResult
+    func serverConfig() async throws -> ServerConfig {
+        try await request("/api/config", auth: false)
+    }
+
+    /// 发送注册验证码（仅 QQ 邮箱）
     func sendCode(email: String) async throws {
-        struct S: Codable { let sent: Bool }
-        let _: S = try await request("/api/send-code", method: "POST",
+        let _: SendCodeResult = try await request("/api/send-code", method: "POST",
                                      body: ["email": email], auth: false)
+    }
+
+    /// 发送找回密码验证码（邮箱必须已注册）
+    func forgotSendCode(email: String) async throws {
+        let _: SendCodeResult = try await request("/api/forgot/send-code", method: "POST",
+                                     body: ["email": email], auth: false)
+    }
+
+    /// 通过邮箱验证码重置密码
+    func forgotReset(email: String, code: String, newPassword: String) async throws {
+        struct R: Codable { let reset: Bool? }
+        let _: R = try await request("/api/forgot/reset", method: "POST",
+                                     body: ["email": email, "code": code, "new_password": newPassword], auth: false)
     }
 
     /// 注册并自动登录（强制 QQ 邮箱 + 验证码），返回用户信息
