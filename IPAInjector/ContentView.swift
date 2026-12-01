@@ -126,9 +126,9 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "plus.circle.fill")
-                            Text("兑换")
+                            Text("兑换").font(.caption.weight(.semibold))
                         }
-                        .font(.caption).fontWeight(.semibold)
+                        .font(.caption)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .background(Color.green.opacity(0.15))
                         .foregroundColor(.green)
