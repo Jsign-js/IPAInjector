@@ -229,7 +229,7 @@ struct ForgotPasswordView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ScrollView {
                 VStack(spacing: 18) {
                     Image(systemName: "key.horizontal")
@@ -295,6 +295,7 @@ struct ForgotPasswordView: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
     }
 
     private func sendCode() {
