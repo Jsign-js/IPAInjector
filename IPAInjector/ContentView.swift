@@ -27,7 +27,7 @@ struct ContentView: View {
     // 计费账户状态
     @State private var currentUser: APIUser?
     @State private var currentTicket: String?
-    @State private var buyURL = ""
+    @State private var buyURL = "https://iossk.cn"   // 内置默认购卡地址，服务端返回后覆盖
 
     @Environment(\.openURL) private var openURL
 
@@ -428,10 +428,12 @@ struct ContentView: View {
     }
 
     /// 读取服务端公开配置（购卡地址等）
+    /// - 服务端明确返回 buy_url（含空串，表示后台清空）→ 以后台为准
+    /// - 服务端未返回该字段（旧版后端）或请求失败 → 保留内置默认地址，保证购买按钮可用
     private func loadConfig() {
         Task {
-            if let c = try? await ApiService.shared.serverConfig() {
-                await MainActor.run { self.buyURL = c.buy_url ?? "" }
+            if let c = try? await ApiService.shared.serverConfig(), let u = c.buy_url {
+                await MainActor.run { self.buyURL = u }
             }
         }
     }
