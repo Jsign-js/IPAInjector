@@ -56,7 +56,7 @@ final class ApiService {
     static let shared = ApiService()
 
     /// ⚠️ 部署服务端后改成你的服务器地址（含端口）。正式上线务必用 https。
-    static let baseURL = "http://xs.iossk.cn:8080"
+    static let baseURL = "https://jisu.iossk.cn"
 
     private let session: URLSession
 
