@@ -65,6 +65,11 @@ struct InjectOptions {
     // 入口守卫：篡改主程序 LC_MAIN，启动时检查授权 dylib 是否存在。
     // 这是"移除库后闪退"的核心机制，默认开启。
     var installGuard: Bool = true
+
+    // 超大包守卫：主程序 > 120MB（如微信）时，必须单独打开此开关才植入入口守卫。
+    // 原因：超大 Mach-O 的 LC_MAIN 回跳距离极远，虽已支持 ±4GB 长跳转桩，
+    // 但超大 App 结构复杂，默认不改动入口以求稳妥；用户明确需要防移除时再开启。
+    var largePackageGuard: Bool = false
 }
 
 // MARK: - 处理器
@@ -146,6 +151,21 @@ final class IPAProcessor {
             }
 
             // 4) 注入主程序
+            // v2.3：超大主程序（>120MB，如微信）默认不植入入口守卫，
+            // 必须单独打开「超大包守卫」开关才启用，避免改动超大 App 入口带来的风险。
+            let largeThreshold: UInt64 = 120 * 1024 * 1024
+            var exeSize: UInt64 = 0
+            if let attr = try? fm.attributesOfItem(atPath: executable.path),
+               let n = attr[.size] as? NSNumber {
+                exeSize = n.uint64Value
+            }
+            let isLarge = exeSize > largeThreshold
+            let effectiveGuard = options.installGuard && (!isLarge || options.largePackageGuard)
+            if isLarge && options.installGuard && !options.largePackageGuard {
+                progress(ProcessProgress(stage: .injecting, fraction: 0.65,
+                                         detail: "超大主程序（\(exeSize / 1024 / 1024)MB），未开启超大包守卫，跳过入口守卫"))
+            }
+
             progress(ProcessProgress(stage: .injecting, fraction: 0.65, detail: "正在注入加载命令…"))
             var cfg = MEInjectConfig()
             me_default_config(&cfg)
@@ -159,7 +179,7 @@ final class IPAProcessor {
                     localCfg.redundantCount = options.redundantCount
                     localCfg.useDisguisedPath = options.useDisguisedPath ? 1 : 0
                     localCfg.disguisedPath = dp
-                    localCfg.installGuard = options.installGuard ? 1 : 0
+                    localCfg.installGuard = effectiveGuard ? 1 : 0
                     return withUnsafeMutablePointer(to: &injectDiag) { diagPtr in
                         me_inject_file(executable.path, &localCfg, diagPtr)
                     }

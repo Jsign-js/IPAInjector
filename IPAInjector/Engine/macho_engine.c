@@ -701,10 +701,19 @@ static const uint8_t s_guard_code[] = {
     0x02, 0x00, 0x00, 0x14, 0x00, 0x00, 0x20, 0xd4, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x70, 0x72, 0x69,
     0x76, 0x61, 0x74, 0x65, 0x00,
 };
-#define GUARD_CODE_LEN  0x125u  /* 284 字节（含 /private 常量前的所有代码） */
-#define GUARD_JUMP_OFF  0x118u  /* 占位 b 指令 */
+#define GUARD_CODE_LEN  0x125u  /* 293 字节（含 /private 常量前的所有代码） */
+#define GUARD_JUMP_OFF  0x118u  /* 占位 b 指令：v2.3 起改为跳到长跳转桩 */
 #define GUARD_PRIV_OFF  0x11cu  /* "/private\0" 固定常量 */
 #define GUARD_NAME_OFF  0x125u  /* dylib 文件名字符串起点（C 引擎写入） */
+
+/*
+ * v2.3 长跳转桩（28 字节 = 7 条 ARM64 指令）：
+ *   0x118 处的 b 指令只做「短跳」到本桩（距离几十字节，绝对安全）；
+ *   桩内用 movz/movk 装入 64 位相对偏移，adr 取当前 PC，add+br 完成跳转，
+ *   范围 ±4GB，彻底解决微信等超大主程序单条 b 指令 ±128MB 回跳失败（-8）。
+ * 桩落在 dylib 文件名之后的 header padding 内，随 guardSize 一起预留。
+ */
+#define GUARD_TRAMP_LEN  0x1cu  /* 28 字节长跳转桩 */
 
 /*
  * 牺牲填充区：shellcode 起点相对 load commands 末尾向后偏移这段距离。
@@ -744,7 +753,9 @@ MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
         me_set_diag(diag, ME_ERR_INVALID_ARG, "dylib 文件名过长（最多 96 字节）");
         return ME_ERR_INVALID_ARG;
     }
-    uint32_t guardSize = me_align((uint32_t)(GUARD_NAME_OFF + nameLen + 1), 8);
+    /* 文件名区 + v2.3 长跳转桩（8 字节对齐） */
+    uint32_t trampOff = me_align((uint32_t)(GUARD_NAME_OFF + nameLen + 1), 8);
+    uint32_t guardSize = trampOff + GUARD_TRAMP_LEN;
 
     me_mach_header_64 mh;
     memcpy(&mh, buf, ME_HEADER_SIZE);
@@ -813,25 +824,52 @@ MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
     sc[GUARD_NAME_OFF + nameLen] = '\0';
 
     /*
-     * patch 占位 b 指令跳回原入口。
-     * 运行时：b 指令地址 = slide + vmaddr__TEXT + (shellOff + GUARD_JUMP_OFF - textFileoff)
-     *         原入口地址 = slide + vmaddr__TEXT + origEntryoff
-     * slide 与 vmaddr 抵消，delta = origEntryoff - shellOff - GUARD_JUMP_OFF + textFileoff
+     * v2.3 跳转链：
+     *   0x118 处的 b 指令 → 短跳到长跳转桩（桩就在文件名之后，几十字节，绝对安全）；
+     *   桩内 adr x16,. 取自身运行时地址，movz/movk 装入 64 位 delta，add+br 跳回原入口。
+     * 这样把「±128MB 相对跳」升级为「±4GB 位置无关绝对跳」，彻底解决超大主程序 -8。
+     *
+     * 桩内布局（每条 4 字节，共 7 条 = 28 字节）：
+     *   +0  movz x17,#d0        +4  movk x17,#d1,lsl#16
+     *   +8  movk x17,#d2,lsl#32 +12 movk x17,#d3,lsl#48
+     *   +16 adr  x16,.          +20 add  x16,x16,x17
+     *   +24 br   x16
+     * adr 位于桩内偏移 16，其运行时地址 = slide + vmaddr__TEXT + (shellOff + trampOff + 16 - textFileoff)
+     * 原入口地址 = slide + vmaddr__TEXT + origEntryoff
+     * slide 与 vmaddr 抵消：delta = origEntryoff - (shellOff + trampOff + 16) + textFileoff
      */
-    int64_t delta = (int64_t)origEntryoff - (int64_t)(shellOff + GUARD_JUMP_OFF)
-                    + (int64_t)textFileoff;
-    delta &= ~3LL; /* 向下取 4 对齐 */
-    int64_t imm = delta >> 2;
-    if (imm < -(1LL << 25) || imm > (1LL << 25) - 1) {
-        me_set_diag(diag, ME_ERR_OVERFLOW, "原入口距离过远，无法 patch 回跳");
-        return ME_ERR_OVERFLOW;
-    }
-    uint32_t bInstr = 0x14000000U | ((uint32_t)imm & 0x03FFFFFFU);
+    /* ① 0x118：短跳到长跳转桩 */
+    int64_t shortOff = (int64_t)trampOff - (int64_t)GUARD_JUMP_OFF;
+    uint32_t bToTramp = 0x14000000U | ((uint32_t)(shortOff / 4) & 0x03FFFFFFU);
     uint8_t *bPtr = sc + GUARD_JUMP_OFF;
-    bPtr[0] = (uint8_t)(bInstr & 0xff);
-    bPtr[1] = (uint8_t)((bInstr >> 8) & 0xff);
-    bPtr[2] = (uint8_t)((bInstr >> 16) & 0xff);
-    bPtr[3] = (uint8_t)((bInstr >> 24) & 0xff);
+    bPtr[0] = (uint8_t)(bToTramp & 0xff);
+    bPtr[1] = (uint8_t)((bToTramp >> 8) & 0xff);
+    bPtr[2] = (uint8_t)((bToTramp >> 16) & 0xff);
+    bPtr[3] = (uint8_t)((bToTramp >> 24) & 0xff);
+
+    /* ② 长跳转桩：把 64 位 delta 编码进 movz/movk，adr+add+br 完成跳转 */
+    int64_t delta = (int64_t)origEntryoff - (int64_t)(shellOff + trampOff + 16u)
+                    + (int64_t)textFileoff;
+    uint64_t du = (uint64_t)delta;
+    uint32_t d0 = (uint32_t)(du & 0xffffU);
+    uint32_t d1 = (uint32_t)((du >> 16) & 0xffffU);
+    uint32_t d2 = (uint32_t)((du >> 32) & 0xffffU);
+    uint32_t d3 = (uint32_t)((du >> 48) & 0xffffU);
+    uint32_t tramp[7];
+    tramp[0] = 0xD2800000U | (d0 << 5) | 17U;              /* movz x17,#d0 */
+    tramp[1] = 0xF2A00000U | (d1 << 5) | 17U;              /* movk x17,#d1,lsl#16 */
+    tramp[2] = 0xF2C00000U | (d2 << 5) | 17U;              /* movk x17,#d2,lsl#32 */
+    tramp[3] = 0xF2E00000U | (d3 << 5) | 17U;              /* movk x17,#d3,lsl#48 */
+    tramp[4] = 0x10000010U;                                /* adr x16,. */
+    tramp[5] = 0x8B110210U;                                /* add x16,x16,x17 */
+    tramp[6] = 0xD61F0200U;                                /* br x16 */
+    uint8_t *tp = sc + trampOff;
+    for (int i = 0; i < 7; i++) {
+        tp[i*4+0] = (uint8_t)(tramp[i] & 0xff);
+        tp[i*4+1] = (uint8_t)((tramp[i] >> 8) & 0xff);
+        tp[i*4+2] = (uint8_t)((tramp[i] >> 16) & 0xff);
+        tp[i*4+3] = (uint8_t)((tramp[i] >> 24) & 0xff);
+    }
 
     /* 篡改 LC_MAIN.entryoff 指向 shellcode */
     uint64_t newEntryoff = shellOff - textFileoff;
@@ -849,10 +887,10 @@ MEResult me_install_guard(uint8_t *buf, size_t len, size_t cap,
 
     char msg[512];
     snprintf(msg, sizeof(msg),
-             "入口守卫已植入：shellcode @0x%llx（%u 字节，文件 %s），LC_MAIN 0x%llx -> 0x%llx，回跳 imm=%lld",
+             "入口守卫已植入：shellcode @0x%llx（%u 字节，文件 %s），LC_MAIN 0x%llx -> 0x%llx，长跳转桩 delta=%lld",
              (unsigned long long)shellOff, guardSize, dylibFileName,
              (unsigned long long)origEntryoff, (unsigned long long)newEntryoff,
-             (long long)imm);
+             (long long)delta);
     me_set_diag(diag, ME_OK, msg);
     return ME_OK;
 }

@@ -46,6 +46,99 @@ static int api_write_file(const char *path, const uint8_t *buf, size_t len) {
     return (written == len) ? 0 : -1;
 }
 
+/* ---- Fat/Universal 二进制支持（v2.3）：提取 arm64 thin slice ---- */
+#define API_FAT_MAGIC      0xcafebabeU
+#define API_FAT_CIGAM      0xbebafecaU
+#define API_FAT_MAGIC_64   0xcafebabfU
+#define API_FAT_CIGAM_64   0xbfbafecaU
+#define API_CPU_TYPE_ARM64 0x0100000cU
+
+static uint32_t api_rd_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+static uint64_t api_rd_be64(const uint8_t *p) {
+    return ((uint64_t)api_rd_be32(p) << 32) | api_rd_be32(p + 4);
+}
+static uint32_t api_rd_le32(const uint8_t *p) {
+    return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[1] << 8)  | (uint32_t)p[0];
+}
+
+/*
+ * 若 buf 是 Fat/Universal 二进制，分配并返回其中的 arm64 thin slice；
+ * 若已是 thin Mach-O，则 *outIsFat=0 并返回原 buf（调用方不要重复 free）。
+ * @return ME_OK 成功；其它为错误码。成功且 *outIsFat=1 时，调用方需 free(*outBuf)。
+ */
+static MEResult api_extract_arm64_slice(const uint8_t *buf, size_t len,
+                                         uint8_t **outBuf, size_t *outLen,
+                                         int *outIsFat, MEDiagnostic *diag) {
+    *outIsFat = 0;
+    if (!buf || len < 8) {
+        api_set_diag(diag, ME_ERR_TRUNCATED, NULL);
+        return ME_ERR_TRUNCATED;
+    }
+    uint32_t raw = api_rd_le32(buf); /* 文件头 magic 的原始 32 位 */
+    int is64 = 0, be = 1;
+    if (raw == API_FAT_CIGAM || raw == API_FAT_CIGAM_64) {
+        /* 文件按大端存储，CPU 读到的是字节交换值 */
+        be = 1;
+        is64 = (raw == API_FAT_CIGAM_64);
+    } else if (raw == API_FAT_MAGIC || raw == API_FAT_MAGIC_64) {
+        /* 文件按小端存储（罕见） */
+        be = 0;
+        is64 = (raw == API_FAT_MAGIC_64);
+    } else {
+        return ME_OK; /* 不是 Fat，交给后续 thin 校验 */
+    }
+
+    uint32_t nfat = be ? api_rd_be32(buf + 4) : api_rd_le32(buf + 4);
+    if (nfat == 0 || nfat > 64) {
+        api_set_diag(diag, ME_ERR_TRUNCATED, "Fat 架构数量异常");
+        return ME_ERR_TRUNCATED;
+    }
+    size_t archSize = is64 ? 32 : 20;
+    if (8 + (size_t)nfat * archSize > len) {
+        api_set_diag(diag, ME_ERR_TRUNCATED, "Fat 头超出文件长度");
+        return ME_ERR_TRUNCATED;
+    }
+
+    for (uint32_t i = 0; i < nfat; i++) {
+        const uint8_t *a = buf + 8 + (size_t)i * archSize;
+        uint32_t cputype = be ? api_rd_be32(a) : api_rd_le32(a);
+        if (cputype != API_CPU_TYPE_ARM64) continue;
+
+        uint64_t off, size;
+        if (is64) {
+            off  = be ? api_rd_be64(a + 8)  : ((uint64_t)api_rd_le32(a + 8)  | ((uint64_t)api_rd_le32(a + 12) << 32));
+            size = be ? api_rd_be64(a + 16) : ((uint64_t)api_rd_le32(a + 16) | ((uint64_t)api_rd_le32(a + 20) << 32));
+        } else {
+            off  = be ? api_rd_be32(a + 8)  : api_rd_le32(a + 8);
+            size = be ? api_rd_be32(a + 12) : api_rd_le32(a + 12);
+        }
+        if (off == 0 || size == 0 || off > len || size > len || off + size > len) {
+            api_set_diag(diag, ME_ERR_TRUNCATED, "Fat arm64 slice 越界");
+            return ME_ERR_TRUNCATED;
+        }
+        uint8_t *thin = (uint8_t *)malloc((size_t)size + 64 * 1024);
+        if (!thin) {
+            api_set_diag(diag, ME_ERR_ALLOC, NULL);
+            return ME_ERR_ALLOC;
+        }
+        memcpy(thin, buf + off, (size_t)size);
+        *outBuf = thin;
+        *outLen = (size_t)size;
+        *outIsFat = 1;
+        char msg[256];
+        snprintf(msg, sizeof(msg), "已从 Universal(Fat) 提取 arm64 切片（偏移 %llu，大小 %llu 字节）",
+                 (unsigned long long)off, (unsigned long long)size);
+        api_set_diag(diag, ME_OK, msg);
+        return ME_OK;
+    }
+    api_set_diag(diag, ME_ERR_NOT_FOUND, "Fat 二进制中未找到 arm64 架构");
+    return ME_ERR_NOT_FOUND;
+}
+
 MEResult me_inject_file(const char *executablePath,
                         const MEInjectConfig *config,
                         MEDiagnostic *diag) {
@@ -118,6 +211,21 @@ MEResult me_prepare_dylib_file(const char *dylibPath,
     if (!buf) {
         api_set_diag(diag, ME_ERR_IO, "无法读取 dylib 文件");
         return ME_ERR_IO;
+    }
+
+    /* v2.3：若是 Universal(Fat) dylib，先提取 arm64 thin 切片 */
+    uint8_t *thinBuf = NULL;
+    size_t thinLen = 0;
+    int isFat = 0;
+    MEResult fr = api_extract_arm64_slice(buf, len, &thinBuf, &thinLen, &isFat, diag);
+    if (fr != ME_OK) {
+        free(buf);
+        return fr;
+    }
+    if (isFat) {
+        free(buf);
+        buf = thinBuf;
+        len = thinLen;
     }
 
     MEResult r = me_rewrite_dylib_id(buf, len, newInstallName, diag);

@@ -29,6 +29,12 @@ struct ContentView: View {
     @State private var currentTicket: String?
     @State private var buyURL = "https://iossk.cn"   // 内置默认购卡地址，服务端返回后覆盖
 
+    // v2.3：公告 + 在线购买配置
+    @State private var injNotice: ApiService.InjectorNotice?
+    @State private var purchasePackages: [ApiService.PurchasePackage] = []
+    @State private var purchaseChannels: ApiService.PurchaseChannels?
+    @State private var showPurchase = false
+
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -93,8 +99,14 @@ struct ContentView: View {
                              onDone: { user in self.currentUser = user },
                              onDismiss: { self.showRedeem = false })
             }
+            if showPurchase {
+                PurchaseDialog(packages: purchasePackages,
+                               channels: purchaseChannels,
+                               onDone: { user in self.currentUser = user },
+                               onDismiss: { self.showPurchase = false })
+            }
         }
-        .onAppear { loadConfig() }
+        .onAppear { loadConfig(); loadInjectorConfig() }
         .alert("处理失败", isPresented: $showError) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -121,6 +133,25 @@ struct ContentView: View {
             }
             // 账户余额卡片
             if let user = currentUser {
+                // v2.3：首页公告（后台实时配置，位于免费/金币/兑换/购买上方）
+                if let notice = injNotice, notice.enabled, !notice.content.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "megaphone.fill").foregroundColor(.orange)
+                            Text(notice.title.isEmpty ? "公告" : notice.title)
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text(notice.content)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color.orange.opacity(0.08))
+                    .cornerRadius(12)
+                }
+
                 HStack(spacing: 12) {
                     balanceBadge(icon: "ticket", title: "免费", value: "\(user.free_left) 次", color: .blue)
                     balanceBadge(icon: "bitcoinsign.circle", title: "金币", value: "\(user.coins)", color: .orange)
@@ -137,20 +168,23 @@ struct ContentView: View {
                         .foregroundColor(.green)
                         .cornerRadius(10)
                     }
-                    if !buyURL.isEmpty, let url = URL(string: buyURL) {
-                        Button {
+                    // v2.3：在线购买（弹窗选套餐 + 双通道支付）；无可用套餐时回退外部购卡页
+                    Button {
+                        if purchasePackages.contains(where: { $0.enabled }) {
+                            showPurchase = true
+                        } else if !buyURL.isEmpty, let url = URL(string: buyURL) {
                             openURL(url)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "cart.fill")
-                                Text("购买").font(.caption.weight(.semibold))
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(Color.orange.opacity(0.15))
-                            .foregroundColor(.orange)
-                            .cornerRadius(10)
                         }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "cart.fill")
+                            Text("购买").font(.caption.weight(.semibold))
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Color.orange.opacity(0.15))
+                        .foregroundColor(.orange)
+                        .cornerRadius(10)
                     }
                 }
                 .padding(.top, 4)
@@ -233,6 +267,11 @@ struct ContentView: View {
             Toggle("入口守卫（防移除，推荐开启）", isOn: $options.installGuard)
                 .font(.subheadline)
             Text("守卫会在主程序植入自检：启动时若发现 dylib 被删除，App 立即闪退。全程不依赖加载命令残留。")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Toggle("超大包守卫（微信等 >120MB 需开启）", isOn: $options.largePackageGuard)
+                .font(.subheadline)
+            Text("超大主程序默认跳过入口守卫以保证稳定；如需对微信等大包防移除，请单独打开此开关。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")
@@ -434,6 +473,19 @@ struct ContentView: View {
         Task {
             if let c = try? await ApiService.shared.serverConfig(), let u = c.buy_url {
                 await MainActor.run { self.buyURL = u }
+            }
+        }
+    }
+
+    /// v2.3：拉取首页公告 + 在线购买套餐 + 支付通道
+    private func loadInjectorConfig() {
+        Task {
+            if let c = try? await ApiService.shared.injectorConfig() {
+                await MainActor.run {
+                    self.injNotice = c.notice
+                    self.purchasePackages = c.packages.filter { $0.enabled }
+                    self.purchaseChannels = c.channels
+                }
             }
         }
     }

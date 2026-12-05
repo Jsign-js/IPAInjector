@@ -1,0 +1,265 @@
+//
+//  PurchaseDialog.swift
+//  IPAInjector
+//
+//  v2.3 在线购买：选套餐 -> 选支付通道 -> 下单 -> 二维码/收银台 -> 轮询支付 -> 到账 + 卡密凭证
+//
+
+import SwiftUI
+import UIKit
+import CoreImage
+
+struct PurchaseDialog: View {
+    let packages: [ApiService.PurchasePackage]
+    let channels: ApiService.PurchaseChannels?
+    let onDone: (APIUser) -> Void
+    let onDismiss: () -> Void
+
+    @State private var selected: ApiService.PurchasePackage?
+    @State private var channel = "alipay"
+    @State private var phase: Phase = .select
+    @State private var order: ApiService.PurchaseOrder?
+    @State private var statusText = ""
+    @State private var showCard = false
+    @State private var paidCoins = 0
+    @State private var paidCode = ""
+    @Environment(\.openURL) private var openURL
+
+    private enum Phase { case select, paying, success }
+
+    private var availableChannels: [String] {
+        guard let c = channels else { return ["alipay", "epay"] }
+        var r: [String] = []
+        if c.alipay { r.append("alipay") }
+        if c.epay { r.append("epay") }
+        if r.isEmpty { r = ["alipay", "epay"] }
+        return r
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+                .onTapGesture { if phase == .select { onDismiss() } }
+            VStack(spacing: 16) {
+                switch phase {
+                case .select: selectView
+                case .paying: payingView
+                case .success: successView
+                }
+            }
+            .padding(20)
+            .background(Color(.systemBackground))
+            .cornerRadius(18)
+            .padding(.horizontal, 24)
+        }
+    }
+
+    // MARK: 选套餐
+    private var selectView: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Image(systemName: "cart.fill").foregroundColor(.orange)
+                Text("在线购买金币").font(.headline)
+                Spacer()
+                Button { onDismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                }
+            }
+            if packages.isEmpty {
+                Text("暂无可用套餐，请联系管理员").font(.subheadline).foregroundColor(.secondary)
+                    .padding(.vertical, 20)
+            } else {
+                ForEach(packages) { pkg in
+                    Button {
+                        selected = pkg
+                        if availableChannels.first == "alipay" { channel = "alipay" }
+                        else { channel = availableChannels.first ?? "alipay" }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pkg.name).font(.subheadline.weight(.semibold))
+                                Text("+\(pkg.coins) 金币（可注入 \(pkg.coins) 次）")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text("¥\(String(format: "%.2f", pkg.price))")
+                                .font(.headline).foregroundColor(.orange)
+                        }
+                        .padding(12)
+                        .background(selected?.id == pkg.id ? Color.orange.opacity(0.12) : Color(.secondarySystemBackground))
+                        .cornerRadius(12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(selected?.id == pkg.id ? Color.orange : Color.clear, lineWidth: 1.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                // 支付通道
+                if availableChannels.count > 1 {
+                    Picker("支付方式", selection: $channel) {
+                        Text("支付宝").tag("alipay")
+                        Text("易支付").tag("epay")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Button {
+                    startOrder()
+                } label: {
+                    HStack {
+                        if selected == nil {
+                            Text("请选择套餐").frame(maxWidth: .infinity)
+                        } else {
+                            Text("立即支付 ¥\(String(format: "%.2f", selected!.price))")
+                                .fontWeight(.semibold).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.vertical, 12)
+                    .background(selected == nil ? Color.gray : Color.orange)
+                    .foregroundColor(.white).cornerRadius(12)
+                }
+                .disabled(selected == nil)
+            }
+        }
+    }
+
+    // MARK: 支付中
+    private var payingView: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Image(systemName: "qrcode").foregroundColor(.blue)
+                Text("扫码支付").font(.headline)
+                Spacer()
+                Button { onDismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                }
+            }
+            if let o = order, !o.qrcode.isEmpty, let img = qrImage(from: o.qrcode) {
+                Image(uiImage: img)
+                    .interpolation(.none).resizable().scaledToFit()
+                    .frame(width: 200, height: 200)
+                    .padding(8).background(Color.white).cornerRadius(12)
+            } else if let o = order, !o.pay_url.isEmpty, let url = URL(string: o.pay_url) {
+                Button {
+                    openURL(url)
+                } label: {
+                    HStack {
+                        Image(systemName: "safari")
+                        Text("打开支付页面")
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .background(Color.blue).foregroundColor(.white).cornerRadius(12)
+                }
+                Text("支付页面打开后，返回本页等待到账")
+                    .font(.caption).foregroundColor(.secondary)
+            } else {
+                ProgressView().padding()
+            }
+            Text("订单号：\(order?.order_no ?? "")")
+                .font(.caption2).foregroundColor(.secondary)
+            HStack(spacing: 8) {
+                ProgressView().scaleEffect(0.8)
+                Text(statusText.isEmpty ? "等待支付，到账后自动解锁…" : statusText)
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            Button("我已支付，立即查询") { checkOrder() }
+                .font(.subheadline)
+        }
+        .onAppear { startPolling() }
+    }
+
+    // MARK: 成功
+    private var successView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 48)).foregroundColor(.green)
+            Text("支付成功").font(.headline)
+            Text("+\(paidCoins) 金币已到账").font(.subheadline).foregroundColor(.secondary)
+            if !paidCode.isEmpty {
+                VStack(spacing: 4) {
+                    Text("卡密凭证（请保存，可复制用于找回）").font(.caption).foregroundColor(.secondary)
+                    HStack {
+                        Text(paidCode).font(.system(size: 15, weight: .bold, design: .monospaced))
+                        Spacer()
+                        Button {
+                            UIPasteboard.general.string = paidCode
+                        } label: {
+                            Image(systemName: "doc.on.doc").foregroundColor(.blue)
+                        }
+                    }
+                    .padding(10).background(Color(.secondarySystemBackground)).cornerRadius(10)
+                }
+            }
+            Button("完成") {
+                onDismiss()
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .background(Color.green).foregroundColor(.white).cornerRadius(12)
+        }
+    }
+
+    // MARK: 逻辑
+
+    private func startOrder() {
+        guard let pkg = selected else { return }
+        phase = .paying
+        statusText = "正在创建订单…"
+        Task {
+            do {
+                let o = try await ApiService.shared.createPurchaseOrder(packageID: pkg.id, channel: channel)
+                await MainActor.run { self.order = o; self.statusText = "" }
+            } catch {
+                await MainActor.run {
+                    self.statusText = "下单失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func startPolling() {
+        Task {
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                let paid = await checkOrderOnce()
+                if paid { return }
+            }
+        }
+    }
+
+    private func checkOrder() {
+        Task { _ = await checkOrderOnce() }
+    }
+
+    @discardableResult
+    private func checkOrderOnce() async -> Bool {
+        guard let o = order else { return false }
+        do {
+            let s = try await ApiService.shared.queryPurchaseOrder(orderNo: o.order_no)
+            if s.paid {
+                await MainActor.run {
+                    self.paidCoins = s.coins ?? o.coins ?? 0
+                    self.paidCode = s.code ?? ""
+                    self.phase = .success
+                }
+                // 刷新用户信息
+                if let u = try? await ApiService.shared.me() {
+                    await MainActor.run { self.onDone(u) }
+                }
+                return true
+            }
+        } catch { /* 轮询中忽略瞬时错误 */ }
+        return false
+    }
+
+    // 用 Core Image 生成二维码
+    private func qrImage(from text: String) -> UIImage? {
+        guard let data = text.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let ci = filter.outputImage else { return nil }
+        let scale = 8
+        let transformed = ci.transformed(by: CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
+        return UIImage(ciImage: transformed)
+    }
+}

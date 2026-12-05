@@ -196,5 +196,59 @@ final class ApiService {
         try await request("/api/redeem", method: "POST", body: ["code": code])
     }
 
+    // MARK: - 在线购买（v2.3）
+
+    struct InjectorNotice: Codable {
+        let enabled: Bool
+        let title: String
+        let content: String
+    }
+    struct PurchasePackage: Codable, Identifiable {
+        let id: String
+        let name: String
+        let price: Double
+        let coins: Int
+        let enabled: Bool
+    }
+    struct PurchaseChannels: Codable {
+        let alipay: Bool
+        let epay: Bool
+    }
+    struct InjectorConfig: Codable {
+        let notice: InjectorNotice
+        let packages: [PurchasePackage]
+        let channels: PurchaseChannels
+    }
+    struct PurchaseOrder: Codable {
+        let order_no: String
+        let channel: String
+        let amount: Double
+        let coins: Int?
+        let qrcode: String
+        let pay_url: String
+    }
+    struct PurchaseOrderStatus: Codable {
+        let paid: Bool
+        let status: String
+        let coins: Int?
+        let code: String?
+    }
+
+    /// App 启动拉取：公告 + 套餐 + 支付通道（公开接口）
+    func injectorConfig() async throws -> InjectorConfig {
+        try await request("/api/injector/config", auth: false)
+    }
+
+    /// 创建在线购买订单
+    func createPurchaseOrder(packageID: String, channel: String) async throws -> PurchaseOrder {
+        try await request("/api/injector/order/create", method: "POST",
+                          body: ["package_id": packageID, "channel": channel])
+    }
+
+    /// 轮询订单状态
+    func queryPurchaseOrder(orderNo: String) async throws -> PurchaseOrderStatus {
+        try await request("/api/injector/order/query", method: "POST", body: ["order_no": orderNo])
+    }
+
     func logout() { token = nil }
 }
