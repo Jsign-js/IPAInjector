@@ -139,6 +139,19 @@ struct PurchaseDialog: View {
                     .interpolation(.none).resizable().scaledToFit()
                     .frame(width: 200, height: 200)
                     .padding(8).background(Color.white).cornerRadius(12)
+                Text("请用支付宝 App「扫一扫」扫描上方二维码付款")
+                    .font(.caption).foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    openAlipayScan(o.qrcode)
+                } label: {
+                    HStack {
+                        Image(systemName: "qrcode.viewfinder")
+                        Text("打开支付宝扫码")
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background(Color.blue).foregroundColor(.white).cornerRadius(10)
+                }
             } else if let o = order, !o.pay_url.isEmpty, let url = URL(string: o.pay_url) {
                 Button {
                     openURL(url)
@@ -150,7 +163,11 @@ struct PurchaseDialog: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .background(Color.blue).foregroundColor(.white).cornerRadius(12)
                 }
-                Text("支付页面打开后，返回本页等待到账")
+                Text("请在支付页面用支付宝「扫一扫」扫描二维码付款；")
+                    .font(.caption).foregroundColor(.secondary)
+                Text("不要点击页面内的「打开支付宝APP付款」，可能跳转失败。")
+                    .font(.caption).foregroundColor(.orange)
+                Text("支付完成后返回本页等待到账")
                     .font(.caption).foregroundColor(.secondary)
             } else {
                 ProgressView().padding()
@@ -249,6 +266,24 @@ struct PurchaseDialog: View {
             }
         } catch { /* 轮询中忽略瞬时错误 */ }
         return false
+    }
+
+    // 唤起支付宝扫码：用官方 alipayqr scheme 直接打开二维码，避免走 H5 页面跳转导致
+    // E004: AUTH_REDIRECT_URL_NOT_IN_WHITE（授权回调域名白名单校验失败）
+    private func openAlipayScan(_ code: String) {
+        let encoded = code.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? code
+        let candidates = [
+            "alipayqr://platformapi/startapp?saId=10000007&qrcode=\(encoded)",
+            "alipay://platformapi/startapp?saId=10000007&qrcode=\(encoded)"
+        ]
+        for s in candidates {
+            if let u = URL(string: s), UIApplication.shared.canOpenURL(u) {
+                UIApplication.shared.open(u, options: [:], completionHandler: nil)
+                return
+            }
+        }
+        // 未安装支付宝：提示手动保存二维码
+        UIPasteboard.general.string = code
     }
 
     // 用 Core Image 生成二维码

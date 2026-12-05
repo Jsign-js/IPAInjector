@@ -46,5 +46,11 @@
 	<string>import</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>alipay</string>
+		<string>alipayqr</string>
+		<string>weixin</string>
+	</array>
 </dict>
 </plist>
