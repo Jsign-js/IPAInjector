@@ -1,0 +1,119 @@
+//
+//  DyldProbeView.swift
+//  IPAInjector
+//
+//  【诊断专用】在真机上验证 dlopen 地址定位链路。
+//  把每一步数据显示在界面上，方便截图反馈，用于确认 iOS 系统兼容性。
+//
+
+import SwiftUI
+
+struct DyldProbeView: View {
+    @Environment(\.presentationMode) var presentationMode
+    @State private var result: DyldProbeResult?
+    @State private var busy = false
+    @State private var copied = false
+
+    private func hex(_ v: UInt64) -> String {
+        String(format: "0x%llx", v)
+    }
+
+    private var report: String {
+        guard let r = result else { return "" }
+        var lines: [String] = []
+        lines.append("=== dlopen 探测结果 ===")
+        lines.append("步数: \(r.step)/6 (\(r.step == 6 ? "全部成功" : "在第\(r.step)步停止"))")
+        lines.append("task_info 返回码: \(r.kr)")
+        lines.append("image 数量: \(r.imageCount)")
+        lines.append("all_info 地址: \(hex(r.allInfoAddr))")
+        lines.append("libSystem 基址: \(hex(r.libsysBase))")
+        lines.append("exports dataoff: \(hex(r.exportsCmdOff))")
+        lines.append("exports datasize: \(r.exportsCmdSize)")
+        lines.append("trie 运行时地址: \(hex(r.trieRuntimeAddr))")
+        let head = r.trieHead.map { String(format: "%02x", $0) }.joined(separator: " ")
+        lines.append("trie 头部16字节: \(head)")
+        lines.append("_dlopen 偏移: \(hex(r.dlopenOffset))")
+        lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
+        lines.append("说明: \(String(cString: r.msg))")
+        return lines.joined(separator: "\n")
+    }
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("dlopen 定位自检")
+                        .font(.headline)
+                    Text("用于验证当前系统能否定位 dlopen。点下面按钮运行，把结果截图发我。此功能不影响注入，仅诊断用。")
+                        .font(.caption).foregroundColor(.secondary)
+
+                    Button {
+                        busy = true
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let r = dp_run_probe()
+                            DispatchQueue.main.async {
+                                self.result = r
+                                self.busy = false
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            if busy { ProgressView().tint(.white) }
+                            Text(busy ? "检测中…" : "运行检测")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.blue).foregroundColor(.white).cornerRadius(10)
+                    }
+                    .disabled(busy)
+
+                    if let r = result {
+                        VStack(alignment: .leading, spacing: 6) {
+                            statusBadge(r)
+                            Text(report)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(.secondarySystemBackground))
+                                .cornerRadius(10)
+
+                            Button {
+                                UIPasteboard.general.string = report
+                                copied = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                            } label: {
+                                HStack {
+                                    Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                                    Text(copied ? "已复制" : "复制全部结果")
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(Color(.tertiarySystemFill)).cornerRadius(8)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("dlopen 自检")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ r: DyldProbeResult) -> some View {
+        let ok = r.step == 6
+        HStack {
+            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+            Text(ok ? "定位成功" : "第 \(r.step) 步失败")
+                .fontWeight(.semibold)
+        }
+        .foregroundColor(ok ? .green : .orange)
+        .padding(.vertical, 4)
+    }
+}

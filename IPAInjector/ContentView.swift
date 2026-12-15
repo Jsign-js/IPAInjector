@@ -34,6 +34,7 @@ struct ContentView: View {
     @State private var purchasePackages: [ApiService.PurchasePackage] = []
     @State private var purchaseChannels: ApiService.PurchaseChannels?
     @State private var showPurchase = false
+    @State private var showProbe = false   // dlopen 自检页
 
     @Environment(\.openURL) private var openURL
 
@@ -92,6 +93,9 @@ struct ContentView: View {
             if let url = outputURL {
                 ActivityShareView(items: [url])
             }
+        }
+        .sheet(isPresented: $showProbe) {
+            DyldProbeView()
         }
         .overlay {
             if showRedeem {
@@ -282,6 +286,19 @@ struct ContentView: View {
             Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")
                 .font(.caption2)
                 .foregroundColor(.orange)
+
+            // 【诊断】dlopen 自检入口
+            Button {
+                showProbe = true
+            } label: {
+                HStack {
+                    Image(systemName: "stethoscope")
+                    Text("dlopen 兼容性自检（诊断用）")
+                }
+                .font(.caption)
+                .foregroundColor(.purple)
+            }
+            .padding(.top, 4)
         }
     }
 
