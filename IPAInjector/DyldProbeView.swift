@@ -22,11 +22,13 @@ struct DyldProbeView: View {
         guard let r = result else { return "" }
         var lines: [String] = []
         lines.append("=== dlopen 探测结果 ===")
-        lines.append("步数: \(r.step)/6 (\(r.step == 6 ? "全部成功" : "在第\(r.step)步停止"))")
+        lines.append("步数: \(r.step)/6 (走到第\(r.step)步)")
         lines.append("task_info 返回码: \(r.kr)")
         lines.append("image 数量: \(r.imageCount)")
         lines.append("all_info 地址: \(hex(r.allInfoAddr))")
         lines.append("libSystem 基址: \(hex(r.libsysBase))")
+        lines.append("TEXT vmaddr: \(hex(r.textVMAddr)) fileoff: \(hex(r.textFileOff))")
+        lines.append("LINKEDIT vmaddr: \(hex(r.linkVMAddr)) fileoff: \(hex(r.linkFileOff))")
         lines.append("exports dataoff: \(hex(r.exportsCmdOff))")
         lines.append("exports datasize: \(r.exportsCmdSize)")
         lines.append("trie 运行时地址: \(hex(r.trieRuntimeAddr))")
@@ -34,8 +36,9 @@ struct DyldProbeView: View {
         lines.append("trie 头后8字节: \(hex(r.trieHeadHi))")
         lines.append("_dlopen 偏移: \(hex(r.dlopenOffset))")
         lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
+        lines.append("对照(dlsym真实值): \(hex(r.selfDlopenAddr))")
         let tips = ["", "task_info 失败", "all_info 地址为空", "没找到 libSystem",
-                    "解析 load commands 失败", "trie 地址换算/解析失败", "定位成功"]
+                    "解析 load commands 失败", "trie 地址换算/解析失败", "trie 未查到符号"]
         let idx = Int(r.step) < tips.count ? Int(r.step) : 0
         lines.append("说明: \(tips[idx])")
         return lines.joined(separator: "\n")
@@ -110,13 +113,14 @@ struct DyldProbeView: View {
 
     @ViewBuilder
     private func statusBadge(_ r: DyldProbeResult) -> some View {
-        let ok = r.step == 6
+        let addrOK = r.dlopenAddr != 0 && r.dlopenAddr == r.selfDlopenAddr
+        let addrFound = r.dlopenAddr != 0
         HStack {
-            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-            Text(ok ? "定位成功" : "第 \(r.step) 步失败")
+            Image(systemName: addrOK ? "checkmark.circle.fill" : "xmark.circle.fill")
+            Text(addrOK ? "定位成功(地址匹配)" : (addrFound ? "找到地址但不匹配" : "第 \(r.step) 步失败"))
                 .fontWeight(.semibold)
         }
-        .foregroundColor(ok ? .green : .orange)
+        .foregroundColor(addrOK ? .green : .orange)
         .padding(.vertical, 4)
     }
 }

@@ -3,8 +3,13 @@
 //  IPAInjector
 //
 //  【诊断专用】真机探测 dlopen 地址定位链路。
-//  ★ 所有内存读取一律走 mach_vm_read_overwrite 安全读取：
-//    地址算错时只读到失败状态并返回，绝不裸解引用野指针导致闪退。
+//  ★ 所有内存读取走 vm_read_overwrite 安全读取，地址错不崩。
+//  v2.9 修正：
+//   - trie 地址换算改为 libbase + (exportOff - __TEXT.fileoff)
+//     （共享缓存里 vmaddr 是绝对地址，不能再加 libbase）
+//   - LC_DYLD_INFO 的 export_off/size 偏移改为 +40/+44
+//   - trie 遍历读 terminal 后正确跳过 payload
+//   - 增加 dlsym(RTLD_DEFAULT,"dlopen") 对照地址
 //
 
 #include "dyld_probe.h"
@@ -19,28 +24,18 @@
 
 #define LC_REQ_DYLD_LOCAL 0x80000000u
 
-// 安全读取：成功返回1；任何无效地址返回0，不崩溃
+// 安全读取
 static int safe_read(uint64_t addr, void *buf, size_t len) {
     if (!addr) return 0;
     vm_size_t out = 0;
     kern_return_t kr = vm_read_overwrite(mach_task_self(),
-                                         (vm_address_t)addr,
-                                         (vm_size_t)len,
-                                         (vm_address_t)buf,
-                                         &out);
+                                         (vm_address_t)addr, (vm_size_t)len,
+                                         (vm_address_t)buf, &out);
     return (kr == KERN_SUCCESS && out == len);
 }
-
-// 安全读 1 字节
-static int safe_u8(uint64_t addr, uint8_t *out) {
-    return safe_read(addr, out, 1);
-}
-
-// 安全读 ULEB128：从 addr 开始读，返回解码值，通过 *next 回传下一个地址
+static int safe_u8(uint64_t addr, uint8_t *out) { return safe_read(addr, out, 1); }
 static int safe_uleb(uint64_t addr, uint64_t *value, uint64_t *next) {
-    uint64_t r = 0;
-    int sh = 0;
-    uint64_t cur = addr;
+    uint64_t r = 0; int sh = 0; uint64_t cur = addr;
     for (int i = 0; i < 10; i++) {
         uint8_t b;
         if (!safe_u8(cur, &b)) return 0;
@@ -49,12 +44,9 @@ static int safe_uleb(uint64_t addr, uint64_t *value, uint64_t *next) {
         if (!(b & 0x80)) break;
         sh += 7;
     }
-    *value = r;
-    *next = cur;
+    *value = r; *next = cur;
     return 1;
 }
-
-// 安全读 C 字符串（最多 maxLen），读不到 NUL 视为失败
 static int safe_cstr(uint64_t addr, char *out, size_t maxLen, uint64_t *next) {
     size_t i = 0;
     for (; i < maxLen; i++) {
@@ -68,26 +60,29 @@ static int safe_cstr(uint64_t addr, char *out, size_t maxLen, uint64_t *next) {
     return 1;
 }
 
-// 在 export trie 里按名字查符号（全程安全读取），返回相对 image base 的 offset
-// trieBase = trie 的运行时地址；want 形如 "_dlopen"
+// export trie 查找符号（安全读取）
+// 返回相对 image base 的 offset；0=没找到
 static uint64_t trie_lookup_safe(uint64_t trieBase, const char *want) {
     uint64_t node = trieBase;
     size_t wantLen = strlen(want);
-    size_t p = 0;  // want 已匹配字符数
+    size_t p = 0;
 
-    for (int guard = 0; guard < 1024; guard++) {
-        uint64_t q;
-        uint64_t termSize;
+    for (int guard = 0; guard < 2048; guard++) {
+        uint64_t q, termSize;
         if (!safe_uleb(node, &termSize, &q)) return 0;
 
         if (termSize) {
-            uint64_t flags, value, tp;
-            if (!safe_uleb(q, &flags, &tp)) return 0;
-            if (!safe_uleb(tp, &value, &tp)) return 0;
+            uint64_t flags, value, t = q;
+            if (!safe_uleb(t, &flags, &t)) return 0;
+            if (!safe_uleb(t, &value, &t)) return 0;
             if (p == wantLen) {
-                if (!(flags & 0x08)) return value;  // 非 REEXPORT
-                return 0;
+                // regular(kind=0) 或 absolute(kind=2) 才返回 value
+                uint64_t kind = flags & 0x03;
+                if (kind == 0 || kind == 2) return value;
+                return 0;  // REEXPORT / thread-local 不在此处理
             }
+            // ★ 修正：跳过 terminal payload（termSize 字节）到 child count
+            q = q + termSize;
         }
 
         uint8_t kids;
@@ -103,11 +98,10 @@ static uint64_t trie_lookup_safe(uint64_t trieBase, const char *want) {
             uint64_t childOff, afterOff;
             if (!safe_uleb(afterEdge, &childOff, &afterOff)) return 0;
 
-            // edge 是否匹配 want 从 p 开始的部分
             size_t eLen = strlen(edge);
             size_t k = 0;
             while (k < eLen && (p + k) < wantLen && edge[k] == want[p + k]) k++;
-            if (k == eLen) {  // 完整匹配该 edge
+            if (k == eLen) {
                 if (childOff == 0) return 0;
                 node = trieBase + childOff;
                 p += eLen;
@@ -117,12 +111,13 @@ static uint64_t trie_lookup_safe(uint64_t trieBase, const char *want) {
         }
         if (!hit) return 0;
         if (p == wantLen) {
-            uint64_t ts, v1, v2, tmp;
+            uint64_t ts, tmp, flags, value;
             if (!safe_uleb(node, &ts, &tmp)) return 0;
             if (ts) {
-                if (!safe_uleb(tmp, &v1, &tmp)) return 0;
-                if (!safe_uleb(tmp, &v2, &tmp)) return 0;
-                return v2;
+                if (!safe_uleb(tmp, &flags, &tmp)) return 0;
+                if (!safe_uleb(tmp, &value, &tmp)) return 0;
+                uint64_t kind = flags & 0x03;
+                if (kind == 0 || kind == 2) return value;
             }
             return 0;
         }
@@ -135,82 +130,73 @@ DyldProbeResult dp_run_probe(void) {
     memset(&r, 0, sizeof(r));
     r.step = 1;
 
-    // ---- 步骤1: task_info ----
+    // 对照地址：系统 API 直接拿 dlopen（真值）
+    r.selfDlopenAddr = (uint64_t)(void *)dlsym(RTLD_DEFAULT, "dlopen");
+
+    // 步骤1: task_info
     struct task_dyld_info di;
     memset(&di, 0, sizeof(di));
     mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
     kern_return_t kr = task_info(mach_task_self(), TASK_DYLD_INFO,
                                  (task_info_t)&di, &cnt);
     r.kr = (int)kr;
-    if (kr != KERN_SUCCESS) {
-        snprintf(r.msg, sizeof(r.msg), "task_info 失败 kr=%d", (int)kr);
-        return r;
-    }
+    if (kr != KERN_SUCCESS) { snprintf(r.msg, sizeof(r.msg), "task_info 失败"); return r; }
+
     r.step = 2;
     r.allInfoAddr = (uint64_t)di.all_image_info_addr;
-    if (!di.all_image_info_addr) {
-        snprintf(r.msg, sizeof(r.msg), "all_image_info_addr 为空");
-        return r;
-    }
+    if (!di.all_image_info_addr) { snprintf(r.msg, sizeof(r.msg), "all_info 空"); return r; }
 
-    // 安全读 all_image_infos 头（version, count, infoArray）
-    uint64_t h = r.allInfoAddr;
     uint32_t version, count;
     uint64_t infoArray;
-    if (!safe_read(h, &version, 4) ||
-        !safe_read(h + 4, &count, 4) ||
+    uint64_t h = r.allInfoAddr;
+    if (!safe_read(h, &version, 4) || !safe_read(h + 4, &count, 4) ||
         !safe_read(h + 8, &infoArray, 8)) {
-        snprintf(r.msg, sizeof(r.msg), "读 all_image_infos 头失败");
-        return r;
+        snprintf(r.msg, sizeof(r.msg), "读 all_image 头失败"); return r;
     }
     r.imageCount = count;
-    if (!infoArray || count == 0 || count > 2000) {
-        snprintf(r.msg, sizeof(r.msg), "infoArray 异常 count=%u", count);
-        return r;
+    if (!infoArray || count == 0 || count > 3000) {
+        snprintf(r.msg, sizeof(r.msg), "infoArray 异常 count=%u", count); return r;
     }
 
-    // ---- 步骤3: 遍历 image 找 libSystem（安全读每个 entry）----
+    // 步骤3: 找 libSystem（优先 libdyld.dylib —— dlopen 原始定义处）
     r.step = 3;
     uint64_t libbase = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        uint64_t entry = infoArray + (uint64_t)i * 24;  // dyld_image_info = 3*8
-        uint64_t imgLoad, imgPath;
-        if (!safe_read(entry, &imgLoad, 8)) continue;
-        if (!safe_read(entry + 8, &imgPath, 8)) continue;
-        if (!imgPath) continue;
-        char path[512];
-        uint64_t dummy;
-        if (!safe_cstr(imgPath, path, sizeof(path), &dummy)) continue;
-        if (strstr(path, "libsystem_c.dylib") || strstr(path, "libSystem.B.dylib") ||
-            strstr(path, "libdyld.dylib")) {
-            libbase = imgLoad;
-            break;
+    int chosen = 0;  // 1=libSystem 2=libdyld
+    for (int pass = 0; pass < 2 && !libbase; pass++) {
+        for (uint32_t i = 0; i < count; i++) {
+            uint64_t entry = infoArray + (uint64_t)i * 24;
+            uint64_t imgLoad, imgPath;
+            if (!safe_read(entry, &imgLoad, 8)) continue;
+            if (!safe_read(entry + 8, &imgPath, 8)) continue;
+            if (!imgPath) continue;
+            char path[512];
+            uint64_t dummy;
+            if (!safe_cstr(imgPath, path, sizeof(path), &dummy)) continue;
+            int match = 0;
+            if (pass == 0 && (strstr(path, "libSystem.B.dylib") || strstr(path, "libsystem_c.dylib"))) {
+                match = 1; chosen = 1;
+            } else if (pass == 1 && strstr(path, "libdyld.dylib")) {
+                match = 1; chosen = 2;
+            }
+            if (match) { libbase = imgLoad; break; }
         }
     }
-    if (!libbase) {
-        snprintf(r.msg, sizeof(r.msg), "未找到 libSystem/libdyld count=%u", count);
-        return r;
-    }
+    if (!libbase) { snprintf(r.msg, sizeof(r.msg), "未找到 libSystem/libdyld"); return r; }
     r.libsysBase = libbase;
 
-    // ---- 步骤4: 解析 load commands（安全读）----
+    // 步骤4: 解析 load commands（安全读），记录 __TEXT / __LINKEDIT / exports
     r.step = 4;
-    // 读 mach_header_64
     uint32_t magic, ncmds;
     if (!safe_read(libbase, &magic, 4) || !safe_read(libbase + 16, &ncmds, 4)) {
-        snprintf(r.msg, sizeof(r.msg), "读 libSystem header 失败");
-        return r;
+        snprintf(r.msg, sizeof(r.msg), "读 header 失败"); return r;
     }
-    if (magic != 0xfeedfacf) {
-        snprintf(r.msg, sizeof(r.msg), "magic 非 64位: 0x%x", magic);
-        return r;
-    }
+    if (magic != 0xfeedfacf) { snprintf(r.msg, sizeof(r.msg), "magic 0x%x", magic); return r; }
 
-    uint64_t p = libbase + 32;  // sizeof(mach_header_64)
+    uint64_t p = libbase + 32;
     uint32_t exportOff = 0, exportSize = 0;
-    uint64_t linkeditVMAddr = 0, linkeditFileOff = 0;
-    int haveExport = 0, haveLinkedit = 0;
-    for (uint32_t i = 0; i < ncmds && i < 200; i++) {
+    uint64_t textVMAddr = 0, textFileOff = 0, linkVMAddr = 0, linkFileOff = 0;
+    int haveExport = 0;
+    for (uint32_t i = 0; i < ncmds && i < 300; i++) {
         uint32_t cmd, cmdsize;
         if (!safe_read(p, &cmd, 4) || !safe_read(p + 4, &cmdsize, 4)) break;
         if (cmdsize < 8 || cmdsize > 0x10000) break;
@@ -222,8 +208,8 @@ DyldProbeResult dp_run_probe(void) {
             exportOff = off; exportSize = size; haveExport = 1;
         } else if (bare == 0x22) {  // LC_DYLD_INFO(_ONLY)
             uint32_t off, size;
-            safe_read(p + 48, &off, 4);   // export_off
-            safe_read(p + 52, &size, 4);  // export_size
+            safe_read(p + 40, &off, 4);   // ★ export_off 在 +40
+            safe_read(p + 44, &size, 4);  // ★ export_size 在 +44
             exportOff = off; exportSize = size; haveExport = 1;
         } else if (cmd == 0x19) {  // LC_SEGMENT_64
             char segname[16];
@@ -231,30 +217,30 @@ DyldProbeResult dp_run_probe(void) {
             if (safe_read(p + 8, segname, 16) && safe_read(p + 24, &vmaddr, 8) &&
                 safe_read(p + 40, &fileoff, 8)) {
                 segname[15] = 0;
-                if (strncmp(segname, "__LINKEDIT", 10) == 0) {
-                    linkeditVMAddr = vmaddr; linkeditFileOff = fileoff; haveLinkedit = 1;
+                if (strncmp(segname, "__TEXT", 6) == 0) {
+                    textVMAddr = vmaddr; textFileOff = fileoff;
+                } else if (strncmp(segname, "__LINKEDIT", 10) == 0) {
+                    linkVMAddr = vmaddr; linkFileOff = fileoff;
                 }
             }
         }
         p += cmdsize;
     }
-    r.exportsCmdOff = exportOff;
-    r.exportsCmdSize = exportSize;
-    if (!haveExport) {
-        snprintf(r.msg, sizeof(r.msg), "未找到 exports trie/info 命令");
-        return r;
+    r.textVMAddr = textVMAddr; r.textFileOff = textFileOff;
+    r.linkVMAddr = linkVMAddr; r.linkFileOff = linkFileOff;
+    r.exportsCmdOff = exportOff; r.exportsCmdSize = exportSize;
+    if (!haveExport) { snprintf(r.msg, sizeof(r.msg), "无 exports 命令 chosen=%d", chosen); return r; }
+    if (!exportSize || exportSize > 16 * 1024 * 1024) {
+        snprintf(r.msg, sizeof(r.msg), "exportSize 异常=%u chosen=%d", exportSize, chosen); return r;
     }
 
-    // ---- 步骤5: 换算 trie 地址（安全验证可读）----
+    // 步骤5: trie 地址换算
+    // libbase 是 __TEXT 运行时基址；exportOff 是相对文件起点偏移。
+    // 因为 __TEXT.fileoff 通常 0，且 dyld 把整个 image 连续映射：
+    //   trieAddr = libbase + (exportOff - textFileOff)
     r.step = 5;
-    uint64_t trieAddr = 0;
-    if (haveLinkedit && exportOff >= linkeditFileOff) {
-        trieAddr = libbase + linkeditVMAddr + (exportOff - linkeditFileOff);
-    } else {
-        trieAddr = libbase + exportOff;
-    }
+    uint64_t trieAddr = libbase + (exportOff >= textFileOff ? (exportOff - textFileOff) : exportOff);
     r.trieRuntimeAddr = trieAddr;
-    // 安全读 trie 头 16 字节（读不到就填 0，不崩）
     uint8_t head[16] = {0};
     safe_read(trieAddr, head, 16);
     uint64_t lo = 0, hi = 0;
@@ -262,18 +248,17 @@ DyldProbeResult dp_run_probe(void) {
         lo |= (uint64_t)head[i] << (8 * i);
         hi |= (uint64_t)head[8 + i] << (8 * i);
     }
-    r.trieHeadLo = lo;
-    r.trieHeadHi = hi;
+    r.trieHeadLo = lo; r.trieHeadHi = hi;
 
-    // ---- 步骤6: 查 _dlopen ----
+    // 步骤6: 查 _dlopen
     r.step = 6;
     uint64_t symoff = trie_lookup_safe(trieAddr, "_dlopen");
     r.dlopenOffset = symoff;
     if (!symoff) {
-        snprintf(r.msg, sizeof(r.msg), "trie 未查到 _dlopen");
+        snprintf(r.msg, sizeof(r.msg), "trie 未查到 _dlopen chosen=%d", chosen);
         return r;
     }
     r.dlopenAddr = libbase + symoff;
-    snprintf(r.msg, sizeof(r.msg), "成功 dlopen@0x%llx", (unsigned long long)r.dlopenAddr);
+    snprintf(r.msg, sizeof(r.msg), "成功 chosen=%d", chosen);
     return r;
 }
