@@ -18,7 +18,7 @@
 #include <mach/vm_map.h>
 #include <mach-o/dyld_images.h>
 #include <mach-o/loader.h>
-#include <dlfcn.h>
+#include <dlfcn.h>  // dlsym, dladdr
 #include <string.h>
 #include <stdio.h>
 
@@ -136,6 +136,16 @@ DyldProbeResult dp_run_probe(void) {
 
     // 对照地址：系统 API 直接拿 dlopen（真值）
     r.selfDlopenAddr = (uint64_t)(void *)dlsym(RTLD_DEFAULT, "dlopen");
+    // dladdr 反查 dlopen 真值所属 image（决定性诊断）
+    {
+        Dl_info info;
+        memset(&info, 0, sizeof(info));
+        if (r.selfDlopenAddr && dladdr((void *)r.selfDlopenAddr, &info)) {
+            r.dladdrBase = (uint64_t)info.dli_fbase;
+            r.dladdrAddr = (uint64_t)info.dli_saddr;
+            r.dladdrSize = info.dli_sname ? strlen(info.dli_sname) : 0;
+        }
+    }
 
     // 步骤1: task_info
     struct task_dyld_info di;
@@ -277,6 +287,21 @@ DyldProbeResult dp_run_probe(void) {
         if (o >= (int)sizeof(g_trie_dump_hex) - 4) break;
     }
 
+    // ★ 先填充 6 候选结果文本（含每个候选的前8字节 dump），任何情况都显示
+    {
+        int o = 0;
+        for (int c = 0; c < 6; c++) {
+            uint8_t h[8] = {0};
+            safe_read(r.candAddr[c], h, 8);
+            o += snprintf(g_candidates_text + o, sizeof(g_candidates_text) - o,
+                          "%c addr=%llx head=%02x%02x%02x%02x off=%llx\n",
+                          'A' + c, (unsigned long long)r.candAddr[c],
+                          h[0], h[1], h[2], h[3],
+                          (unsigned long long)r.candOff[c]);
+            if (o >= (int)sizeof(g_candidates_text) - 80) break;
+        }
+    }
+
     r.step = 6;
     r.trieRuntimeAddr = bestAddr;
     r.ownerTrieAddr = bestAddr;
@@ -290,19 +315,6 @@ DyldProbeResult dp_run_probe(void) {
     snprintf(r.msg, sizeof(r.msg), "候选%c成功 computed=%llx dlsym=%llx %s",
              'A' + bestCand, (unsigned long long)bestComputed, (unsigned long long)dlsymAddr,
              bestComputed == dlsymAddr ? "匹配!" : "不匹配");
-
-    // 填充候选结果文本（6 行）
-    {
-        int o = 0;
-        for (int c = 0; c < 6; c++) {
-            o += snprintf(g_candidates_text + o, sizeof(g_candidates_text) - o,
-                          "%c: addr=%llx off=%llx -> %llx\n",
-                          'A' + c, (unsigned long long)r.candAddr[c],
-                          (unsigned long long)r.candOff[c],
-                          (unsigned long long)(r.candOff[c] ? libbase + r.candOff[c] : 0));
-            if (o >= (int)sizeof(g_candidates_text) - 64) break;
-        }
-    }
     return r;
 }
 

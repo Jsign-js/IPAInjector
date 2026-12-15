@@ -39,6 +39,7 @@ struct DyldProbeView: View {
         lines.append("_dlopen 偏移: \(hex(r.dlopenOffset))")
         lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
         lines.append("对照(dlsym真实值): \(hex(r.selfDlopenAddr))")
+        lines.append("dladdr基址: \(hex(r.dladdrBase)) 符号地址: \(hex(r.dladdrAddr))")
         lines.append("--- dlopen所属image ---")
         lines.append("序号: \(r.ownerIndex) 基址: \(hex(r.ownerBase))")
         lines.append("其 TEXT vmaddr: \(hex(r.ownerTextVM)) fileoff: \(hex(r.ownerTextFO))")

@@ -41,6 +41,10 @@ typedef struct {
     // 6 个候选 trie 地址的解析结果：addr[i]=地址, off[i]=查到的 dlopen 偏移(0=失败)
     uint64_t candAddr[6];
     uint64_t candOff[6];
+    // dladdr 反查 dlopen 真值所属 image
+    uint64_t dladdrBase;     // dladdr 返回 dli_fbase
+    uint64_t dladdrAddr;     // dladdr 返回 dli_saddr（符号实际地址）
+    uint64_t dladdrSize;     // dli_sname 长度（辅助）
     char     msg[256];       // 可读说明
 } DyldProbeResult;
 
