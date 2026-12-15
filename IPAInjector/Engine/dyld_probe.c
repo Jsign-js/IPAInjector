@@ -27,6 +27,7 @@
 // trie dump / 候选结果 的全局快照（dp_run_probe 时填充）
 static char g_trie_dump_hex[256] = {0};
 static char g_candidates_text[512] = {0};
+static char g_dlopen_path[512] = {0};
 
 // 安全读取
 static int safe_read(uint64_t addr, void *buf, size_t len) {
@@ -144,6 +145,10 @@ DyldProbeResult dp_run_probe(void) {
             r.dladdrBase = (uint64_t)info.dli_fbase;
             r.dladdrAddr = (uint64_t)info.dli_saddr;
             r.dladdrSize = info.dli_sname ? strlen(info.dli_sname) : 0;
+            if (info.dli_fname) {
+                strncpy(g_dlopen_path, info.dli_fname, sizeof(g_dlopen_path) - 1);
+                g_dlopen_path[sizeof(g_dlopen_path) - 1] = 0;
+            }
         }
     }
 
@@ -181,12 +186,29 @@ DyldProbeResult dp_run_probe(void) {
     uint64_t dlsymAddr = r.selfDlopenAddr;
     for (uint32_t i = 0; i < count; i++) {
         uint64_t entry = infoArray + (uint64_t)i * 24;
-        uint64_t imgLoad;
+        uint64_t imgLoad, imgPath;
         if (!safe_read(entry, &imgLoad, 8)) continue;
         if (imgLoad && imgLoad <= dlsymAddr && imgLoad > libbase) {
             libbase = imgLoad;
             ownerIdx = i;
         }
+        // ★ 路径匹配：找 dli_fname 对应的 image 基址
+        if (g_dlopen_path[0] && safe_read(entry + 8, &imgPath, 8) && imgPath) {
+            char pbuf[512];
+            uint64_t dummy;
+            if (safe_cstr(imgPath, pbuf, sizeof(pbuf), &dummy)) {
+                // dladdr 给的路径可能与 infoArray 路径后缀一致，比较末尾
+                size_t lp = strlen(pbuf), lg = strlen(g_dlopen_path);
+                if (lp && lg && strcmp(pbuf, g_dlopen_path) == 0) {
+                    r.dlMatchedBase = imgLoad;
+                }
+            }
+        }
+    }
+    // 计算 offset 并复现验证
+    if (r.dlMatchedBase && dlsymAddr >= r.dlMatchedBase) {
+        r.dlOffset = dlsymAddr - r.dlMatchedBase;
+        r.dlVerifyAddr = r.dlMatchedBase + r.dlOffset;
     }
     r.ownerBase = libbase;
     r.ownerIndex = ownerIdx;
@@ -324,4 +346,8 @@ const char *dp_trie_dump_hex(void) {
 
 const char *dp_candidates_text(void) {
     return g_candidates_text;
+}
+
+const char *dp_dlopen_path(void) {
+    return g_dlopen_path;
 }

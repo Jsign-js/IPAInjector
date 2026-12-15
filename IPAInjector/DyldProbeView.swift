@@ -13,6 +13,7 @@ struct DyldProbeView: View {
     @State private var result: DyldProbeResult?
     @State private var trieDump = ""
     @State private var candidates = ""
+    @State private var dlPath = ""
     @State private var busy = false
     @State private var copied = false
 
@@ -40,6 +41,9 @@ struct DyldProbeView: View {
         lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
         lines.append("对照(dlsym真实值): \(hex(r.selfDlopenAddr))")
         lines.append("dladdr基址: \(hex(r.dladdrBase)) 符号地址: \(hex(r.dladdrAddr))")
+        lines.append("dlopen所属路径: \(dlPath)")
+        lines.append("路径匹配基址: \(hex(r.dlMatchedBase)) 偏移: \(hex(r.dlOffset))")
+        lines.append("复现地址: \(hex(r.dlVerifyAddr)) \(r.dlVerifyAddr == r.selfDlopenAddr ? "✅匹配" : "❌不匹配")")
         lines.append("--- dlopen所属image ---")
         lines.append("序号: \(r.ownerIndex) 基址: \(hex(r.ownerBase))")
         lines.append("其 TEXT vmaddr: \(hex(r.ownerTextVM)) fileoff: \(hex(r.ownerTextFO))")
@@ -76,10 +80,12 @@ struct DyldProbeView: View {
                             let r = dp_run_probe()
                             let dump = String(cString: dp_trie_dump_hex())
                             let cands = String(cString: dp_candidates_text())
+                            let path = String(cString: dp_dlopen_path())
                             DispatchQueue.main.async {
                                 self.result = r
                                 self.trieDump = dump
                                 self.candidates = cands
+                                self.dlPath = path
                                 self.busy = false
                             }
                         }

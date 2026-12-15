@@ -45,6 +45,9 @@ typedef struct {
     uint64_t dladdrBase;     // dladdr 返回 dli_fbase
     uint64_t dladdrAddr;     // dladdr 返回 dli_saddr（符号实际地址）
     uint64_t dladdrSize;     // dli_sname 长度（辅助）
+    uint64_t dlOffset;       // dlopen 相对所属 image 基址的偏移
+    uint64_t dlVerifyAddr;   // 用"路径匹配+偏移"复现的地址
+    uint64_t dlMatchedBase;  // 路径匹配到的 image 基址
     char     msg[256];       // 可读说明
 } DyldProbeResult;
 
@@ -59,5 +62,8 @@ const char *dp_trie_dump_hex(void);
 
 /* 返回 6 个候选 trie 地址的解析结果文本（静态缓冲，勿释放） */
 const char *dp_candidates_text(void);
+
+/* 返回上次探测中 dlopen 所属 image 的路径（dli_fname） */
+const char *dp_dlopen_path(void);
 
 #endif /* DYLD_PROBE_H */
