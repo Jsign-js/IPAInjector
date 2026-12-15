@@ -20,7 +20,8 @@ typedef struct {
     uint64_t exportsCmdOff;  // LC_DYLD_EXPORTS_TRIE 的 dataoff
     uint64_t exportsCmdSize; // 其 datasize
     uint64_t trieRuntimeAddr;// 计算出的 trie 运行时地址
-    uint8_t  trieHead[16];   // trie 头 16 字节（诊断编码）
+    uint64_t trieHeadLo;     // trie 头前 8 字节（小端，诊断编码）
+    uint64_t trieHeadHi;     // trie 头后 8 字节（小端，诊断编码）
     uint64_t dlopenOffset;   // 查到的 _dlopen 相对偏移
     uint64_t dlopenAddr;     // 最终 dlopen 绝对地址
     char     msg[256];       // 可读说明

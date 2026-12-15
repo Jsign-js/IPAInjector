@@ -186,8 +186,15 @@ DyldProbeResult dp_run_probe(void) {
         trieAddr = libbase + exportOff;
     }
     r.trieRuntimeAddr = trieAddr;
-    memcpy(r.trieHead, (const void *)trieAddr,
-           sizeof(r.trieHead) < exportSize ? sizeof(r.trieHead) : exportSize);
+    // 读 trie 头 16 字节，分两个 u64（避免 Swift 桥接 C 数组为元组的问题）
+    const uint8_t *th = (const uint8_t *)trieAddr;
+    uint64_t lo = 0, hi = 0;
+    for (int i = 0; i < 8; i++) {
+        lo |= (uint64_t)th[i] << (8 * i);
+        hi |= (uint64_t)th[8 + i] << (8 * i);
+    }
+    r.trieHeadLo = lo;
+    r.trieHeadHi = hi;
 
     // ---- 步骤6: 查 _dlopen ----
     r.step = 6;

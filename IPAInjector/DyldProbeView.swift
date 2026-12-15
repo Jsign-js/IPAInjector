@@ -30,11 +30,14 @@ struct DyldProbeView: View {
         lines.append("exports dataoff: \(hex(r.exportsCmdOff))")
         lines.append("exports datasize: \(r.exportsCmdSize)")
         lines.append("trie 运行时地址: \(hex(r.trieRuntimeAddr))")
-        let head = r.trieHead.map { String(format: "%02x", $0) }.joined(separator: " ")
-        lines.append("trie 头部16字节: \(head)")
+        lines.append("trie 头前8字节: \(hex(r.trieHeadLo))")
+        lines.append("trie 头后8字节: \(hex(r.trieHeadHi))")
         lines.append("_dlopen 偏移: \(hex(r.dlopenOffset))")
         lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
-        lines.append("说明: \(String(cString: r.msg))")
+        let tips = ["", "task_info 失败", "all_info 地址为空", "没找到 libSystem",
+                    "解析 load commands 失败", "trie 地址换算/解析失败", "定位成功"]
+        let idx = Int(r.step) < tips.count ? Int(r.step) : 0
+        lines.append("说明: \(tips[idx])")
         return lines.joined(separator: "\n")
     }
 
