@@ -33,6 +33,9 @@
 #define LC_LOAD_DYLIB       0xcU
 #define LC_ID_DYLIB         0xdU
 #define LC_LOAD_WEAK_DYLIB  0x18U
+/* 标准弱加载命令值：dyld 用 cmd & ~LC_REQ_DYLD 识别，但写入时带 LC_REQ_DYLD 位
+ * 才是合法的 LC_LOAD_WEAK_DYLIB（0x80000018），避免工具链误判为未知命令。 */
+#define LC_LOAD_WEAK_DYLIB_REQ (LC_LOAD_WEAK_DYLIB | LC_REQ_DYLD)
 #define LC_REEXPORT_DYLIB   0x1fU
 #define LC_RPATH            0x1cU
 #define LC_CODE_SIGNATURE   0x1dU
@@ -163,6 +166,7 @@ void me_default_config(MEInjectConfig *config) {
     config->useDisguisedPath = 0;
     config->disguisedPath = "@rpath/Frameworks/UIKit.framework/UIKit";
     config->installGuard = 1;
+    config->hideDylib = 0;  /* 默认不隐藏，走标准 LC_LOAD_DYLIB */
 }
 
 #pragma mark - 校验
@@ -450,12 +454,17 @@ MEResult me_inject_load_commands(uint8_t *buf, size_t len, size_t cap,
      */
     uint8_t *w = insertPoint;
     for (int i = 0; i < count; i++) {
-        /* 全部使用标准 LC_LOAD_DYLIB。
-         * 绝不使用 LC_LOAD_UPWARD_DYLIB / LC_REEXPORT_DYLIB 等带 LC_REQ_DYLD 的
-         * 特殊命令：这类命令语义特殊（framework 向上依赖 / 符号重导出），
-         * 用在普通可执行文件上会导致 dyld 加载异常、App 启动即崩溃。 */
+        /* 命令类型：
+         * - 默认：标准 LC_LOAD_DYLIB（0xc）。
+         * - 「隐藏」开启：全部改用 LC_LOAD_WEAK_DYLIB（0x80000018）。
+         *   dyld 照常加载存在的 weak 库，但多数签名工具的「移除第三方库」
+         *   只枚举标准 LC_LOAD_DYLIB，从而不列出本库。weak 库被移除不会崩，
+         *   防移除由入口守卫兜底。
+         * 绝不使用 LC_LOAD_UPWARD_DYLIB / LC_REEXPORT_DYLIB：这类命令语义特殊
+         * （framework 向上依赖 / 符号重导出），用在普通可执行文件上会导致
+         * dyld 加载异常、App 启动即崩溃。weak 是唯一安全的带 LC_REQ_DYLD 例外。 */
         const char *path = config->loadPath;
-        uint32_t cmdType = LC_LOAD_DYLIB;
+        uint32_t cmdType = config->hideDylib ? LC_LOAD_WEAK_DYLIB_REQ : LC_LOAD_DYLIB;
 
         if (i == count - 1 && config->useDisguisedPath && config->disguisedPath) {
             path = config->disguisedPath;
