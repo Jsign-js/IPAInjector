@@ -28,7 +28,15 @@ typedef struct {
     uint64_t trieHeadHi;     // trie 头后 8 字节（小端，诊断编码）
     uint64_t dlopenOffset;   // 查到的 _dlopen 相对偏移
     uint64_t dlopenAddr;     // 最终 dlopen 绝对地址
-    uint64_t selfDlopenAddr; // 对照：dlopen(NULL) 自测返回的同名函数地址
+    uint64_t selfDlopenAddr; // 对照：dlsym(RTLD_DEFAULT,"dlopen") 真实地址
+    uint64_t ownerBase;      // 真实 dlopen 所在 image 的基址
+    uint64_t ownerIndex;     // 真实 dlopen 所在 image 的序号
+    uint64_t ownerTextVM;    // 该 image 的 __TEXT.vmaddr
+    uint64_t ownerTextFO;    // 该 image 的 __TEXT.fileoff
+    uint64_t ownerExpOff;    // 该 image 的 exports dataoff
+    uint64_t ownerExpSize;   // 该 image 的 exports datasize
+    uint64_t ownerTrieAddr;  // 该 image 算出的 trie 地址
+    uint64_t ownerSymOff;    // 该 image trie 查到的 _dlopen 偏移
     char     msg[256];       // 可读说明
 } DyldProbeResult;
 

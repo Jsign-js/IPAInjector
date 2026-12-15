@@ -37,6 +37,12 @@ struct DyldProbeView: View {
         lines.append("_dlopen 偏移: \(hex(r.dlopenOffset))")
         lines.append("dlopen 绝对地址: \(hex(r.dlopenAddr))")
         lines.append("对照(dlsym真实值): \(hex(r.selfDlopenAddr))")
+        lines.append("--- dlopen所属image ---")
+        lines.append("序号: \(r.ownerIndex) 基址: \(hex(r.ownerBase))")
+        lines.append("其 TEXT vmaddr: \(hex(r.ownerTextVM)) fileoff: \(hex(r.ownerTextFO))")
+        lines.append("其 exports off: \(hex(r.ownerExpOff)) size: \(r.ownerExpSize)")
+        lines.append("其 trie 地址: \(hex(r.ownerTrieAddr))")
+        lines.append("查到符号偏移: \(hex(r.ownerSymOff))")
         let tips = ["", "task_info 失败", "all_info 地址为空", "没找到 libSystem",
                     "解析 load commands 失败", "trie 地址换算/解析失败", "trie 未查到符号"]
         let idx = Int(r.step) < tips.count ? Int(r.step) : 0

@@ -158,31 +158,26 @@ DyldProbeResult dp_run_probe(void) {
         snprintf(r.msg, sizeof(r.msg), "infoArray 异常 count=%u", count); return r;
     }
 
-    // 步骤3: 找 libSystem（优先 libdyld.dylib —— dlopen 原始定义处）
+    // 步骤3: 找真实 dlopen 所在的 image。
+    // 遍历所有 image，取"基址 <= dlopenAddr 且最大"的那个（即 dlopen 所属库的基址）。
+    // 这比按名字猜 libSystem/libdyld 更可靠——iOS 上 dlopen 可能在任何库。
     r.step = 3;
     uint64_t libbase = 0;
-    int chosen = 0;  // 1=libSystem 2=libdyld
-    for (int pass = 0; pass < 2 && !libbase; pass++) {
-        for (uint32_t i = 0; i < count; i++) {
-            uint64_t entry = infoArray + (uint64_t)i * 24;
-            uint64_t imgLoad, imgPath;
-            if (!safe_read(entry, &imgLoad, 8)) continue;
-            if (!safe_read(entry + 8, &imgPath, 8)) continue;
-            if (!imgPath) continue;
-            char path[512];
-            uint64_t dummy;
-            if (!safe_cstr(imgPath, path, sizeof(path), &dummy)) continue;
-            int match = 0;
-            if (pass == 0 && (strstr(path, "libSystem.B.dylib") || strstr(path, "libsystem_c.dylib"))) {
-                match = 1; chosen = 1;
-            } else if (pass == 1 && strstr(path, "libdyld.dylib")) {
-                match = 1; chosen = 2;
-            }
-            if (match) { libbase = imgLoad; break; }
+    uint64_t ownerIdx = 0;
+    uint64_t dlsymAddr = r.selfDlopenAddr;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t entry = infoArray + (uint64_t)i * 24;
+        uint64_t imgLoad;
+        if (!safe_read(entry, &imgLoad, 8)) continue;
+        if (imgLoad && imgLoad <= dlsymAddr && imgLoad > libbase) {
+            libbase = imgLoad;
+            ownerIdx = i;
         }
     }
-    if (!libbase) { snprintf(r.msg, sizeof(r.msg), "未找到 libSystem/libdyld"); return r; }
-    r.libsysBase = libbase;
+    r.ownerBase = libbase;
+    r.ownerIndex = ownerIdx;
+    if (!libbase) { snprintf(r.msg, sizeof(r.msg), "未定位 dlopen 所属 image"); return r; }
+    r.libsysBase = libbase;  // 复用字段：现在表示 dlopen 所属库基址
 
     // 步骤4: 解析 load commands（安全读），记录 __TEXT / __LINKEDIT / exports
     r.step = 4;
@@ -229,9 +224,11 @@ DyldProbeResult dp_run_probe(void) {
     r.textVMAddr = textVMAddr; r.textFileOff = textFileOff;
     r.linkVMAddr = linkVMAddr; r.linkFileOff = linkFileOff;
     r.exportsCmdOff = exportOff; r.exportsCmdSize = exportSize;
-    if (!haveExport) { snprintf(r.msg, sizeof(r.msg), "无 exports 命令 chosen=%d", chosen); return r; }
+    r.ownerTextVM = textVMAddr; r.ownerTextFO = textFileOff;
+    r.ownerExpOff = exportOff; r.ownerExpSize = exportSize;
+    if (!haveExport) { snprintf(r.msg, sizeof(r.msg), "无 exports 命令 owner=%llu", (unsigned long long)ownerIdx); return r; }
     if (!exportSize || exportSize > 16 * 1024 * 1024) {
-        snprintf(r.msg, sizeof(r.msg), "exportSize 异常=%u chosen=%d", exportSize, chosen); return r;
+        snprintf(r.msg, sizeof(r.msg), "exportSize 异常=%u", exportSize); return r;
     }
 
     // 步骤5: trie 地址换算
@@ -241,6 +238,7 @@ DyldProbeResult dp_run_probe(void) {
     r.step = 5;
     uint64_t trieAddr = libbase + (exportOff >= textFileOff ? (exportOff - textFileOff) : exportOff);
     r.trieRuntimeAddr = trieAddr;
+    r.ownerTrieAddr = trieAddr;
     uint8_t head[16] = {0};
     safe_read(trieAddr, head, 16);
     uint64_t lo = 0, hi = 0;
@@ -254,11 +252,12 @@ DyldProbeResult dp_run_probe(void) {
     r.step = 6;
     uint64_t symoff = trie_lookup_safe(trieAddr, "_dlopen");
     r.dlopenOffset = symoff;
+    r.ownerSymOff = symoff;
     if (!symoff) {
-        snprintf(r.msg, sizeof(r.msg), "trie 未查到 _dlopen chosen=%d", chosen);
+        snprintf(r.msg, sizeof(r.msg), "trie 未查到 _dlopen owner=%llu", (unsigned long long)ownerIdx);
         return r;
     }
     r.dlopenAddr = libbase + symoff;
-    snprintf(r.msg, sizeof(r.msg), "成功 chosen=%d", chosen);
+    snprintf(r.msg, sizeof(r.msg), "成功 owner=%llu", (unsigned long long)ownerIdx);
     return r;
 }
