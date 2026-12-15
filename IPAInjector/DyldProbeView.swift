@@ -11,6 +11,7 @@ import SwiftUI
 struct DyldProbeView: View {
     @Environment(\.presentationMode) var presentationMode
     @State private var result: DyldProbeResult?
+    @State private var trieDump = ""
     @State private var busy = false
     @State private var copied = false
 
@@ -43,6 +44,10 @@ struct DyldProbeView: View {
         lines.append("其 exports off: \(hex(r.ownerExpOff)) size: \(r.ownerExpSize)")
         lines.append("其 trie 地址: \(hex(r.ownerTrieAddr))")
         lines.append("查到符号偏移: \(hex(r.ownerSymOff))")
+        if !trieDump.isEmpty {
+            lines.append("--- trie根64字节 ---")
+            lines.append(trieDump)
+        }
         let tips = ["", "task_info 失败", "all_info 地址为空", "没找到 libSystem",
                     "解析 load commands 失败", "trie 地址换算/解析失败", "trie 未查到符号"]
         let idx = Int(r.step) < tips.count ? Int(r.step) : 0
@@ -63,8 +68,10 @@ struct DyldProbeView: View {
                         busy = true
                         DispatchQueue.global(qos: .userInitiated).async {
                             let r = dp_run_probe()
+                            let dump = String(cString: dp_trie_dump_hex())
                             DispatchQueue.main.async {
                                 self.result = r
+                                self.trieDump = dump
                                 self.busy = false
                             }
                         }

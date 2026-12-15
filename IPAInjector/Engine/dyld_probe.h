@@ -37,6 +37,7 @@ typedef struct {
     uint64_t ownerExpSize;   // 该 image 的 exports datasize
     uint64_t ownerTrieAddr;  // 该 image 算出的 trie 地址
     uint64_t ownerSymOff;    // 该 image trie 查到的 _dlopen 偏移
+    uint64_t trieDump[8];    // trie 根节点前 64 字节（8 个小端 u64，诊断 edge 结构）
     char     msg[256];       // 可读说明
 } DyldProbeResult;
 
@@ -45,5 +46,8 @@ typedef struct {
  * 注意：此为诊断函数，只在自检页手动触发，不影响注入引擎。
  */
 DyldProbeResult dp_run_probe(void);
+
+/* 返回上次探测的 trie 根 64 字节十六进制字符串（静态缓冲，勿释放） */
+const char *dp_trie_dump_hex(void);
 
 #endif /* DYLD_PROBE_H */

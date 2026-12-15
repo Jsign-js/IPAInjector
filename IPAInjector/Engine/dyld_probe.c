@@ -24,6 +24,9 @@
 
 #define LC_REQ_DYLD_LOCAL 0x80000000u
 
+// trie dump 的全局快照（dp_run_probe 时填充）
+static char g_trie_dump_hex[256] = {0};
+
 // 安全读取
 static int safe_read(uint64_t addr, void *buf, size_t len) {
     if (!addr) return 0;
@@ -247,17 +250,39 @@ DyldProbeResult dp_run_probe(void) {
         hi |= (uint64_t)head[8 + i] << (8 * i);
     }
     r.trieHeadLo = lo; r.trieHeadHi = hi;
+    // dump trie 根前 64 字节（8×u64，小端）用于诊断 edge 结构
+    uint8_t dump[64] = {0};
+    safe_read(trieAddr, dump, 64);
+    for (int i = 0; i < 8; i++) {
+        uint64_t v = 0;
+        for (int j = 0; j < 8; j++) v |= (uint64_t)dump[i * 8 + j] << (8 * j);
+        r.trieDump[i] = v;
+    }
+    // 同时生成可读的十六进制+ASCII 快照
+    {
+        int o = 0;
+        for (int i = 0; i < 64; i++) {
+            uint8_t b = dump[i];
+            o += snprintf(g_trie_dump_hex + o, sizeof(g_trie_dump_hex) - o, "%02x ", b);
+            if (o >= (int)sizeof(g_trie_dump_hex) - 4) break;
+        }
+    }
 
-    // 步骤6: 查 _dlopen
+    // 步骤6: 查 dlopen（export trie 里 C 符号通常无下划线，两种都试）
     r.step = 6;
-    uint64_t symoff = trie_lookup_safe(trieAddr, "_dlopen");
+    uint64_t symoff = trie_lookup_safe(trieAddr, "dlopen");
+    if (!symoff) symoff = trie_lookup_safe(trieAddr, "_dlopen");
     r.dlopenOffset = symoff;
     r.ownerSymOff = symoff;
     if (!symoff) {
-        snprintf(r.msg, sizeof(r.msg), "trie 未查到 _dlopen owner=%llu", (unsigned long long)ownerIdx);
+        snprintf(r.msg, sizeof(r.msg), "trie 未查到 dlopen owner=%llu", (unsigned long long)ownerIdx);
         return r;
     }
     r.dlopenAddr = libbase + symoff;
     snprintf(r.msg, sizeof(r.msg), "成功 owner=%llu", (unsigned long long)ownerIdx);
     return r;
+}
+
+const char *dp_trie_dump_hex(void) {
+    return g_trie_dump_hex;
 }
