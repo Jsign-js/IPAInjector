@@ -22,12 +22,12 @@
 // 安全读取：成功返回1；任何无效地址返回0，不崩溃
 static int safe_read(uint64_t addr, void *buf, size_t len) {
     if (!addr) return 0;
-    mach_vm_size_t out = 0;
-    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
-                                              (mach_vm_address_t)addr,
-                                              (mach_vm_size_t)len,
-                                              (mach_vm_address_t)buf,
-                                              &out);
+    vm_size_t out = 0;
+    kern_return_t kr = vm_read_overwrite(mach_task_self(),
+                                         (vm_address_t)addr,
+                                         (vm_size_t)len,
+                                         (vm_address_t)buf,
+                                         &out);
     return (kr == KERN_SUCCESS && out == len);
 }
 
