@@ -12,6 +12,7 @@ struct DyldProbeView: View {
     @Environment(\.presentationMode) var presentationMode
     @State private var result: DyldProbeResult?
     @State private var trieDump = ""
+    @State private var candidates = ""
     @State private var busy = false
     @State private var copied = false
 
@@ -44,6 +45,10 @@ struct DyldProbeView: View {
         lines.append("其 exports off: \(hex(r.ownerExpOff)) size: \(r.ownerExpSize)")
         lines.append("其 trie 地址: \(hex(r.ownerTrieAddr))")
         lines.append("查到符号偏移: \(hex(r.ownerSymOff))")
+        if !candidates.isEmpty {
+            lines.append("--- 6候选解析 ---")
+            lines.append(candidates)
+        }
         if !trieDump.isEmpty {
             lines.append("--- trie根64字节 ---")
             lines.append(trieDump)
@@ -69,9 +74,11 @@ struct DyldProbeView: View {
                         DispatchQueue.global(qos: .userInitiated).async {
                             let r = dp_run_probe()
                             let dump = String(cString: dp_trie_dump_hex())
+                            let cands = String(cString: dp_candidates_text())
                             DispatchQueue.main.async {
                                 self.result = r
                                 self.trieDump = dump
+                                self.candidates = cands
                                 self.busy = false
                             }
                         }

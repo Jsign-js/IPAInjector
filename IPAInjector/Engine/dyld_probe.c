@@ -24,8 +24,9 @@
 
 #define LC_REQ_DYLD_LOCAL 0x80000000u
 
-// trie dump 的全局快照（dp_run_probe 时填充）
+// trie dump / 候选结果 的全局快照（dp_run_probe 时填充）
 static char g_trie_dump_hex[256] = {0};
+static char g_candidates_text[512] = {0};
 
 // 安全读取
 static int safe_read(uint64_t addr, void *buf, size_t len) {
@@ -234,55 +235,81 @@ DyldProbeResult dp_run_probe(void) {
         snprintf(r.msg, sizeof(r.msg), "exportSize 异常=%u", exportSize); return r;
     }
 
-    // 步骤5: trie 地址换算
-    // libbase 是 __TEXT 运行时基址；exportOff 是相对文件起点偏移。
-    // 因为 __TEXT.fileoff 通常 0，且 dyld 把整个 image 连续映射：
-    //   trieAddr = libbase + (exportOff - textFileOff)
+    // 步骤5/6: 共享缓存的地址换算方式有多种可能，一次性全试。
     r.step = 5;
-    uint64_t trieAddr = libbase + (exportOff >= textFileOff ? (exportOff - textFileOff) : exportOff);
-    r.trieRuntimeAddr = trieAddr;
-    r.ownerTrieAddr = trieAddr;
-    uint8_t head[16] = {0};
-    safe_read(trieAddr, head, 16);
-    uint64_t lo = 0, hi = 0;
-    for (int i = 0; i < 8; i++) {
-        lo |= (uint64_t)head[i] << (8 * i);
-        hi |= (uint64_t)head[8 + i] << (8 * i);
-    }
-    r.trieHeadLo = lo; r.trieHeadHi = hi;
-    // dump trie 根前 64 字节（8×u64，小端）用于诊断 edge 结构
-    uint8_t dump[64] = {0};
-    safe_read(trieAddr, dump, 64);
-    for (int i = 0; i < 8; i++) {
-        uint64_t v = 0;
-        for (int j = 0; j < 8; j++) v |= (uint64_t)dump[i * 8 + j] << (8 * j);
-        r.trieDump[i] = v;
-    }
-    // 同时生成可读的十六进制+ASCII 快照
-    {
-        int o = 0;
-        for (int i = 0; i < 64; i++) {
-            uint8_t b = dump[i];
-            o += snprintf(g_trie_dump_hex + o, sizeof(g_trie_dump_hex) - o, "%02x ", b);
-            if (o >= (int)sizeof(g_trie_dump_hex) - 4) break;
+    uint64_t slide = libbase - textVMAddr;
+    uint64_t cands[6];
+    cands[0] = libbase + (exportOff >= textFileOff ? (exportOff - textFileOff) : exportOff);       // A
+    cands[1] = (linkVMAddr + slide) + (exportOff >= linkFileOff ? (exportOff - linkFileOff) : exportOff); // B
+    cands[2] = libbase + (exportOff >= linkFileOff ? (exportOff - linkFileOff) : exportOff);        // C
+    cands[3] = libbase + exportOff;                                                                  // D
+    cands[4] = textVMAddr + slide + (exportOff >= textFileOff ? (exportOff - textFileOff) : exportOff); // E
+    cands[5] = (linkVMAddr + slide) + exportOff;                                                     // F
+
+    uint64_t bestOff = 0, bestAddr = 0, bestCand = 0, bestComputed = 0;
+    for (int c = 0; c < 6; c++) {
+        r.candAddr[c] = cands[c];
+        uint64_t off = trie_lookup_safe(cands[c], "dlopen");
+        if (!off) off = trie_lookup_safe(cands[c], "_dlopen");
+        r.candOff[c] = off;
+        if (off) {
+            uint64_t computed = libbase + off;
+            // 优先选算出来和 dlsym 真值一致的
+            if (!bestOff || computed == dlsymAddr) {
+                bestOff = off; bestAddr = cands[c]; bestCand = c; bestComputed = computed;
+                if (computed == dlsymAddr) break;
+            }
         }
     }
 
-    // 步骤6: 查 dlopen（export trie 里 C 符号通常无下划线，两种都试）
+    // 记录第一个候选的 dump（诊断用）
+    uint8_t dump[64] = {0};
+    safe_read(cands[0], dump, 64);
+    uint64_t lo = 0, hi = 0;
+    for (int i = 0; i < 8; i++) {
+        lo |= (uint64_t)dump[i] << (8 * i);
+        hi |= (uint64_t)dump[8 + i] << (8 * i);
+    }
+    r.trieHeadLo = lo; r.trieHeadHi = hi;
+    int o = 0;
+    for (int i = 0; i < 64; i++) {
+        o += snprintf(g_trie_dump_hex + o, sizeof(g_trie_dump_hex) - o, "%02x ", dump[i]);
+        if (o >= (int)sizeof(g_trie_dump_hex) - 4) break;
+    }
+
     r.step = 6;
-    uint64_t symoff = trie_lookup_safe(trieAddr, "dlopen");
-    if (!symoff) symoff = trie_lookup_safe(trieAddr, "_dlopen");
-    r.dlopenOffset = symoff;
-    r.ownerSymOff = symoff;
-    if (!symoff) {
-        snprintf(r.msg, sizeof(r.msg), "trie 未查到 dlopen owner=%llu", (unsigned long long)ownerIdx);
+    r.trieRuntimeAddr = bestAddr;
+    r.ownerTrieAddr = bestAddr;
+    r.dlopenOffset = bestOff;
+    r.ownerSymOff = bestOff;
+    if (!bestOff) {
+        snprintf(r.msg, sizeof(r.msg), "6候选均未查到 dlopen");
         return r;
     }
-    r.dlopenAddr = libbase + symoff;
-    snprintf(r.msg, sizeof(r.msg), "成功 owner=%llu", (unsigned long long)ownerIdx);
+    r.dlopenAddr = bestComputed;
+    snprintf(r.msg, sizeof(r.msg), "候选%c成功 computed=%llx dlsym=%llx %s",
+             'A' + bestCand, (unsigned long long)bestComputed, (unsigned long long)dlsymAddr,
+             bestComputed == dlsymAddr ? "匹配!" : "不匹配");
+
+    // 填充候选结果文本（6 行）
+    {
+        int o = 0;
+        for (int c = 0; c < 6; c++) {
+            o += snprintf(g_candidates_text + o, sizeof(g_candidates_text) - o,
+                          "%c: addr=%llx off=%llx -> %llx\n",
+                          'A' + c, (unsigned long long)r.candAddr[c],
+                          (unsigned long long)r.candOff[c],
+                          (unsigned long long)(r.candOff[c] ? libbase + r.candOff[c] : 0));
+            if (o >= (int)sizeof(g_candidates_text) - 64) break;
+        }
+    }
     return r;
 }
 
 const char *dp_trie_dump_hex(void) {
     return g_trie_dump_hex;
+}
+
+const char *dp_candidates_text(void) {
+    return g_candidates_text;
 }

@@ -38,6 +38,9 @@ typedef struct {
     uint64_t ownerTrieAddr;  // 该 image 算出的 trie 地址
     uint64_t ownerSymOff;    // 该 image trie 查到的 _dlopen 偏移
     uint64_t trieDump[8];    // trie 根节点前 64 字节（8 个小端 u64，诊断 edge 结构）
+    // 6 个候选 trie 地址的解析结果：addr[i]=地址, off[i]=查到的 dlopen 偏移(0=失败)
+    uint64_t candAddr[6];
+    uint64_t candOff[6];
     char     msg[256];       // 可读说明
 } DyldProbeResult;
 
@@ -49,5 +52,8 @@ DyldProbeResult dp_run_probe(void);
 
 /* 返回上次探测的 trie 根 64 字节十六进制字符串（静态缓冲，勿释放） */
 const char *dp_trie_dump_hex(void);
+
+/* 返回 6 个候选 trie 地址的解析结果文本（静态缓冲，勿释放） */
+const char *dp_candidates_text(void);
 
 #endif /* DYLD_PROBE_H */
