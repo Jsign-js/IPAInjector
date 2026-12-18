@@ -484,18 +484,21 @@ static mach_port_t svc_reply_port_local(void) {
     asm volatile("svc #0x80" : "=r"(x0) : "r"(x16) : "memory");
     return (mach_port_t)x0;
 }
-// mach_msg_trap: trap -27
+// mach_msg_trap: trap -31, 7 args (x0-x6)
+// 依据 XNU osfmk/mach/syscall_sw.h: kernel_trap(mach_msg_trap,-31,7)
 static kern_return_t svc_mach_msg_local(uintptr_t msg, uint32_t opt,
                                         uint32_t ss, uint32_t rs,
-                                        mach_port_t rp, int32_t tm) {
+                                        mach_port_t rp, int32_t tm,
+                                        mach_port_t notify) {
     register uintptr_t x0 asm("x0") = msg;
     register uint32_t x1 asm("x1") = opt;
     register uint32_t x2 asm("x2") = ss;
     register uint32_t x3 asm("x3") = rs;
     register mach_port_t x4 asm("x4") = rp;
     register int32_t x5 asm("x5") = tm;
-    register long x16 asm("x16") = -27;
-    asm volatile("svc #0x80" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x16) : "memory");
+    register mach_port_t x6 asm("x6") = notify;
+    register long x16 asm("x16") = -31;
+    asm volatile("svc #0x80" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x6),"r"(x16) : "memory");
     return (kern_return_t)(long)x0;
 }
 
@@ -545,15 +548,26 @@ const char *dp_test_raw_task_info(void) {
         req.flavor = 20;
         req.flavorCnt = 1;
 
-        // MACH_SEND_MSG|MACH_RCV_MSG = 0x1|0x2 = 3
-        kern_return_t kr = svc_mach_msg_local((uintptr_t)&req.Head, 3,
-                                              sizeof(req), sizeof(rep), reply, -1);
+        // MACH_SEND_MSG|MACH_RCV_MSG|MACH_RCV_TIMEOUT = 0x1|0x2|0x10 = 0x13
+        // 用 1000ms 超时，避免万一失败时永久阻塞
+        kern_return_t kr = svc_mach_msg_local((uintptr_t)&req.Head, 0x13,
+                                              sizeof(req), sizeof(rep), reply, 1000, 0);
         uint64_t got = rep.all_image_info_addr;
         int match = (kr == 0 && got == truth && truth != 0);
         o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
                       "id=%u kr=%d ret=%d got=%llx %s\n",
                       idCandidates[k], (int)kr, (int)rep.RetCode,
                       (unsigned long long)got, match ? "✅MATCH" : "");
+        // 第 1 个候选额外 dump 响应原始 32 字节，便于诊断 MIG body 布局
+        if (k == 0) {
+            uint8_t *rb = (uint8_t *)&rep;
+            o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
+                          "rep[0:32]:");
+            for (int z = 0; z < 32; z++)
+                o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
+                              " %02x", rb[z]);
+            o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o, "\n");
+        }
         if (o > sizeof(g_raw_task_info_text) - 200) break;
         if (match) break;
     }
