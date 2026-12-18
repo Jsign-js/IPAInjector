@@ -14,6 +14,8 @@ struct DyldProbeView: View {
     @State private var trieDump = ""
     @State private var candidates = ""
     @State private var dlPath = ""
+    @State private var gotScan = ""
+    @State private var scanningGot = false
     @State private var busy = false
     @State private var copied = false
 
@@ -99,6 +101,40 @@ struct DyldProbeView: View {
                         .background(Color.blue).foregroundColor(.white).cornerRadius(10)
                     }
                     .disabled(busy)
+
+                    // 【方案B】扫描 GOT 里是否有 dlopen 现成指针
+                    Button {
+                        scanningGot = true
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let txt = String(cString: dp_scan_got_dlopen())
+                            DispatchQueue.main.async {
+                                self.gotScan = txt
+                                self.scanningGot = false
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            if scanningGot { ProgressView().tint(.white) }
+                            Text(scanningGot ? "扫描中…" : "方案B：扫描 GOT 里的 dlopen 指针")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.orange).foregroundColor(.white).cornerRadius(10)
+                    }
+                    .disabled(scanningGot)
+
+                    if !gotScan.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("GOT 扫描结果").font(.headline)
+                            Text(gotScan)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(.secondarySystemBackground))
+                                .cornerRadius(8)
+                        }
+                    }
 
                     if let r = result {
                         VStack(alignment: .leading, spacing: 6) {

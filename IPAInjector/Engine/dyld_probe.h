@@ -66,4 +66,8 @@ const char *dp_candidates_text(void);
 /* 返回上次探测中 dlopen 所属 image 的路径（dli_fname） */
 const char *dp_dlopen_path(void);
 
+/* 【方案B诊断】扫描所有 image 的 __got/__la_symbol_ptr，找值等于 dlopen 真值的槽位，
+ * 报告位置（image 名/section/偏移）。返回文本（静态缓冲，勿释放）。 */
+const char *dp_scan_got_dlopen(void);
+
 #endif /* DYLD_PROBE_H */

@@ -351,3 +351,123 @@ const char *dp_candidates_text(void) {
 const char *dp_dlopen_path(void) {
     return g_dlopen_path;
 }
+
+// ============================================================
+// 【方案B诊断】扫描 GOT / la_symbol_ptr 里是否有 dlopen 真值指针
+// ============================================================
+static char g_got_scan_text[1024] = {0};
+
+// 检查某地址是否是 dlopen 真值或落在其附近（PAC 签名指针需 strip）
+static int ptr_matches_dlopen(uint64_t raw, uint64_t target) {
+    if (!raw) return 0;
+    // arm64e 指针可能带 PAC / 高位 tag，尝试几种掩码
+    if (raw == target) return 1;
+    if ((raw & 0x0000000FFFFFFFFFUL) == (target & 0x0000000FFFFFFFFFUL)) return 1;
+    // 去 PAC top-byte
+    if ((raw & 0x00FFFFFFFFFFFFFFUL) == (target & 0x00FFFFFFFFFFFFFFUL)) return 1;
+    return 0;
+}
+
+// 在一个 section 里扫描槽位
+static int scan_section_for_dlopen(uint64_t secAddr, uint64_t secSize, uint32_t slotSize,
+                                   uint64_t target, uint64_t *foundSlot, uint64_t *foundValue) {
+    if (!secAddr || !secSize || secSize > 4 * 1024 * 1024) return 0;
+    if (slotSize != 8) return 0;
+    for (uint64_t off = 0; off + 8 <= secSize; off += 8) {
+        uint64_t v = 0;
+        if (!safe_read(secAddr + off, &v, 8)) continue;
+        if (ptr_matches_dlopen(v, target)) {
+            *foundSlot = secAddr + off;
+            *foundValue = v;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+const char *dp_scan_got_dlopen(void) {
+    g_got_scan_text[0] = 0;
+    int o = 0;
+    uint64_t target = (uint64_t)(void *)dlsym(RTLD_DEFAULT, "dlopen");
+    o += snprintf(g_got_scan_text + o, sizeof(g_got_scan_text) - o,
+                  "dlopen真值=%llx\n", (unsigned long long)target);
+    if (!target) { snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o, "dlsym失败"); return g_got_scan_text; }
+
+    // 拿 all_image_infos
+    struct task_dyld_info di; memset(&di, 0, sizeof(di));
+    mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&di, &cnt) != KERN_SUCCESS) {
+        o += snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o, "task_info失败");
+        return g_got_scan_text;
+    }
+    uint64_t h = (uint64_t)di.all_image_info_addr;
+    uint32_t count = 0; uint64_t infoArray = 0;
+    safe_read(h+4, &count, 4); safe_read(h+8, &infoArray, 8);
+    if (!infoArray || !count) { o += snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o, "infoArray空"); return g_got_scan_text; }
+
+    int totalHits = 0;
+    for (uint32_t i = 0; i < count && i < 2000; i++) {
+        uint64_t entry = infoArray + (uint64_t)i * 24;
+        uint64_t imgLoad, imgPath;
+        if (!safe_read(entry, &imgLoad, 8)) continue;
+        if (!safe_read(entry+8, &imgPath, 8)) continue;
+        if (!imgLoad || !imgPath) continue;
+        char path[256]; uint64_t dummy;
+        if (!safe_cstr(imgPath, path, sizeof(path), &dummy)) continue;
+
+        // 读 mach header
+        uint32_t magic, ncmds;
+        if (!safe_read(imgLoad, &magic, 4) || !safe_read(imgLoad+16, &ncmds, 4)) continue;
+        if (magic != 0xfeedfacf) continue;
+        uint64_t p = imgLoad + 32;
+        for (uint32_t c = 0; c < ncmds && c < 300; c++) {
+            uint32_t cmd, cmdsize;
+            if (!safe_read(p, &cmd, 4) || !safe_read(p+4, &cmdsize, 4)) break;
+            if (cmdsize < 8 || cmdsize > 0x10000) break;
+            if (cmd == 0x19) {  // LC_SEGMENT_64
+                char segname[16]; uint32_t nsects;
+                safe_read(p+8, segname, 16); segname[15]=0;
+                safe_read(p+64, &nsects, 4);
+                if (nsects > 0 && nsects < 200) {
+                    uint64_t sect = p + 72;
+                    for (uint32_t s = 0; s < nsects; s++) {
+                        char sectname[16], segn[16];
+                        uint64_t addr, size; uint32_t offset, align, flags;
+                        safe_read(sect, sectname, 16); sectname[15]=0;
+                        safe_read(sect+16, segn, 16); segn[15]=0;
+                        safe_read(sect+32, &addr, 8);
+                        safe_read(sect+40, &size, 8);
+                        safe_read(sect+48, &offset, 4);
+                        safe_read(sect+60, &flags, 4);
+                        // 仅扫描指针型 section: __got / __la_symbol_ptr / __const (非 stub)
+                        int isPtr = (strcmp(segn,"__DATA_CONST")==0 && strcmp(sectname,"__got")==0)
+                                 || (strcmp(segn,"__DATA")==0 && strcmp(sectname,"__la_symbol_ptr")==0)
+                                 || (strcmp(segn,"__DATA")==0 && strcmp(sectname,"__got")==0);
+                        if (isPtr && addr && size) {
+                            uint64_t slot=0, val=0;
+                            if (scan_section_for_dlopen(addr, size, 8, target, &slot, &val)) {
+                                totalHits++;
+                                o += snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o,
+                                              "HIT#%d img%u %s | %s,%s slot=%llx val=%llx deltaFromImg=%llx\n",
+                                              totalHits, i, path, segn, sectname,
+                                              (unsigned long long)slot, (unsigned long long)val,
+                                              (unsigned long long)(slot - imgLoad));
+                                if (o > sizeof(g_got_scan_text) - 200) break;
+                            }
+                        }
+                        sect += 80;  // section_64 size
+                    }
+                }
+            }
+            p += cmdsize;
+        }
+        if (o > sizeof(g_got_scan_text) - 200) break;
+    }
+    if (totalHits == 0) {
+        o += snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o,
+                      "未找到 dlopen 指针槽位（可能符号未绑定或非GOT引用）");
+    } else {
+        o += snprintf(g_got_scan_text+o, sizeof(g_got_scan_text)-o, "共 %d 处命中", totalHits);
+    }
+    return g_got_scan_text;
+}
