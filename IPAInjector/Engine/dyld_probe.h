@@ -70,4 +70,8 @@ const char *dp_dlopen_path(void);
  * 报告位置（image 名/section/偏移）。返回文本（静态缓冲，勿释放）。 */
 const char *dp_scan_got_dlopen(void);
 
+/* 【方案A验证】纯 syscall 调 task_info(TASK_DYLD_INFO)，与 libc 版本对照，
+ * 验证 PIC 加载器里手写的 MIG 消息是否正确。返回诊断文本。 */
+const char *dp_test_raw_task_info(void);
+
 #endif /* DYLD_PROBE_H */

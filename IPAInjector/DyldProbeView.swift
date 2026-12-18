@@ -16,6 +16,8 @@ struct DyldProbeView: View {
     @State private var dlPath = ""
     @State private var gotScan = ""
     @State private var scanningGot = false
+    @State private var rawTaskInfo = ""
+    @State private var testingRaw = false
     @State private var busy = false
     @State private var copied = false
 
@@ -122,6 +124,40 @@ struct DyldProbeView: View {
                         .background(Color.orange).foregroundColor(.white).cornerRadius(10)
                     }
                     .disabled(scanningGot)
+
+                    // 【方案A验证】纯 syscall task_info
+                    Button {
+                        testingRaw = true
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let txt = String(cString: dp_test_raw_task_info())
+                            DispatchQueue.main.async {
+                                self.rawTaskInfo = txt
+                                self.testingRaw = false
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            if testingRaw { ProgressView().tint(.white) }
+                            Text(testingRaw ? "验证中…" : "方案A：验证纯syscall task_info")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.purple).foregroundColor(.white).cornerRadius(10)
+                    }
+                    .disabled(testingRaw)
+
+                    if !rawTaskInfo.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("原始 task_info 验证").font(.headline)
+                            Text(rawTaskInfo)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(.secondarySystemBackground))
+                                .cornerRadius(8)
+                        }
+                    }
 
                     if !gotScan.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {

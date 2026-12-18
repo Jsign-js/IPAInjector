@@ -471,3 +471,93 @@ const char *dp_scan_got_dlopen(void) {
     }
     return g_got_scan_text;
 }
+
+// ============================================================
+// 【方案A验证】纯 syscall 调 task_info，验证 MIG 消息格式
+// ============================================================
+static char g_raw_task_info_text[1024] = {0};
+
+// mach_reply_port: trap -26
+static mach_port_t svc_reply_port_local(void) {
+    register long x0 asm("x0");
+    register long x16 asm("x16") = -26;
+    asm volatile("svc #0x80" : "=r"(x0) : "r"(x16) : "memory");
+    return (mach_port_t)x0;
+}
+// mach_msg_trap: trap -27
+static kern_return_t svc_mach_msg_local(uintptr_t msg, uint32_t opt,
+                                        uint32_t ss, uint32_t rs,
+                                        mach_port_t rp, int32_t tm) {
+    register uintptr_t x0 asm("x0") = msg;
+    register uint32_t x1 asm("x1") = opt;
+    register uint32_t x2 asm("x2") = ss;
+    register uint32_t x3 asm("x3") = rs;
+    register mach_port_t x4 asm("x4") = rp;
+    register int32_t x5 asm("x5") = tm;
+    register long x16 asm("x16") = -27;
+    asm volatile("svc #0x80" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x3),"r"(x4),"r"(x5),"r"(x16) : "memory");
+    return (kern_return_t)(long)x0;
+}
+
+const char *dp_test_raw_task_info(void) {
+    g_raw_task_info_text[0] = 0;
+    int o = 0;
+
+    // 真值：libc task_info
+    struct task_dyld_info di; memset(&di, 0, sizeof(di));
+    mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+    kern_return_t krLibc = task_info(mach_task_self(), TASK_DYLD_INFO, (task_info_t)&di, &cnt);
+    uint64_t truth = (uint64_t)di.all_image_info_addr;
+    o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
+                  "libc: kr=%d addr=%llx\n", (int)krLibc, (unsigned long long)truth);
+
+    // MIG 请求结构（task_info 标准）
+    struct {
+        mach_msg_header_t Head;
+        uint32_t NDR;        // NDR_record: mig_VERS=0,ifVERS=0,reserved=0,encoding=0 => 0
+        uint32_t flavor;     // TASK_DYLD_INFO = 20
+        uint32_t flavorCnt;  // 1
+    } req;
+    // MIG 响应结构：head + NDR + task_dyld_info(16 bytes: 2×u64) + count + RetCode
+    struct {
+        mach_msg_header_t Head;
+        uint32_t NDR;
+        uint64_t all_image_info_addr;
+        uint64_t all_image_info_size;
+        int32_t  all_image_info_format;
+        uint32_t pad;
+        uint32_t outCnt;
+        kern_return_t RetCode;
+    } rep;
+
+    mach_port_t self = mach_task_self();
+    // 试多个 msgh_id 候选
+    uint32_t idCandidates[] = {3412, 3413, 3411, 3410, 3414, 3415};
+    for (unsigned k = 0; k < sizeof(idCandidates)/sizeof(idCandidates[0]); k++) {
+        memset(&req, 0, sizeof(req)); memset(&rep, 0, sizeof(rep));
+        mach_port_t reply = svc_reply_port_local();
+        req.Head.msgh_bits = MACH_MSGH_BITS(19, 18);  // COPY_SEND, MAKE_SEND_ONCE
+        req.Head.msgh_size = sizeof(req);
+        req.Head.msgh_remote_port = self;
+        req.Head.msgh_local_port = reply;
+        req.Head.msgh_id = idCandidates[k];
+        req.NDR = 0;
+        req.flavor = 20;
+        req.flavorCnt = 1;
+
+        // MACH_SEND_MSG|MACH_RCV_MSG = 0x1|0x2 = 3
+        kern_return_t kr = svc_mach_msg_local((uintptr_t)&req.Head, 3,
+                                              sizeof(req), sizeof(rep), reply, -1);
+        uint64_t got = rep.all_image_info_addr;
+        int match = (kr == 0 && got == truth && truth != 0);
+        o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
+                      "id=%u kr=%d ret=%d got=%llx %s\n",
+                      idCandidates[k], (int)kr, (int)rep.RetCode,
+                      (unsigned long long)got, match ? "✅MATCH" : "");
+        if (o > sizeof(g_raw_task_info_text) - 200) break;
+        if (match) break;
+    }
+    o += snprintf(g_raw_task_info_text + o, sizeof(g_raw_task_info_text) - o,
+                  "trueAddr=%llx", (unsigned long long)truth);
+    return g_raw_task_info_text;
+}
