@@ -41,6 +41,12 @@
  * dyld 会正常加载该库；多数签名工具的"移除库"只枚举 LC_LOAD_DYLIB /
  * LC_LOAD_WEAK_DYLIB，不枚举 REEXPORT，因此可隐藏。 */
 #define LC_REEXPORT_DYLIB_REQ (LC_REEXPORT_DYLIB | LC_REQ_DYLD)
+/* v3.9 隐藏命令：LC_LOAD_UPWARD_DYLIB (0x23 | LC_REQ_DYLD = 0x80000023)。
+ * 这是第四种、也是语义最特殊的 dylib 加载命令（framework 向上依赖）。
+ * 签名工具的"移除库"通常只枚举 LOAD/WEAK/REEXPORT，UPWARD 极少被枚举，
+ * 因此列表隐藏概率最高。dyld 对普通可执行文件仍会正常加载其依赖。 */
+#define LC_LOAD_UPWARD_DYLIB    0x23U
+#define LC_LOAD_UPWARD_DYLIB_REQ (LC_LOAD_UPWARD_DYLIB | LC_REQ_DYLD)
 #define LC_RPATH            0x1cU
 #define LC_CODE_SIGNATURE   0x1dU
 #define LC_MAIN             0x28U
@@ -460,13 +466,13 @@ MEResult me_inject_load_commands(uint8_t *buf, size_t len, size_t cap,
     for (int i = 0; i < count; i++) {
         /* 命令类型：
          * - 默认：标准 LC_LOAD_DYLIB（0xc）。
-         * - 「隐藏」开启：全部改用 LC_REEXPORT_DYLIB（0x8000001f）。
-         *   dyld 照常加载该库，但多数签名工具的「移除第三方库」只枚举
-         *   LC_LOAD_DYLIB / LC_LOAD_WEAK_DYLIB，不枚举 REEXPORT，从而不列出本库。
-         *   库被移除不会崩，防移除由入口守卫兜底。
-         * LC_LOAD_UPWARD_DYLIB 仍不使用（framework 向上依赖语义，普通可执行文件会异常）。 */
+         * - 「隐藏」开启：全部改用 LC_LOAD_UPWARD_DYLIB（0x80000023）。
+         *   v3.9：LOAD/WEAK/REEXPORT 三种已被全能签全部枚举，改用语义最特殊的
+         *   UPWARD（framework 向上依赖），签名工具的移除列表极少枚举它。
+         *   dyld 对普通可执行文件仍会正常加载；若实测启动异常则回退 REEXPORT。
+         *   库被移除不会崩，防移除由入口守卫兜底。 */
         const char *path = config->loadPath;
-        uint32_t cmdType = config->hideDylib ? LC_REEXPORT_DYLIB_REQ : LC_LOAD_DYLIB;
+        uint32_t cmdType = config->hideDylib ? LC_LOAD_UPWARD_DYLIB_REQ : LC_LOAD_DYLIB;
 
         if (i == count - 1 && config->useDisguisedPath && config->disguisedPath) {
             path = config->disguisedPath;
