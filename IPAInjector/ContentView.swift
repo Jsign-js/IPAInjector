@@ -34,7 +34,6 @@ struct ContentView: View {
     @State private var purchasePackages: [ApiService.PurchasePackage] = []
     @State private var purchaseChannels: ApiService.PurchaseChannels?
     @State private var showPurchase = false
-    @State private var showProbe = false   // dlopen 自检页
 
     @Environment(\.openURL) private var openURL
 
@@ -93,9 +92,6 @@ struct ContentView: View {
             if let url = outputURL {
                 ActivityShareView(items: [url])
             }
-        }
-        .sheet(isPresented: $showProbe) {
-            DyldProbeView()
         }
         .overlay {
             if showRedeem {
@@ -278,27 +274,9 @@ struct ContentView: View {
             Text("超大主程序默认跳过入口守卫以保证稳定；如需对微信等大包防移除，请单独打开此开关。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
-            Toggle("是否隐藏（签名工具移除列表看不到）", isOn: $options.hideDylib)
-                .font(.subheadline)
-            Text("开启后 dylib 以 UPWARD 方式加载，dyld 照常加载不影响功能，但签名工具的「移除第三方库」列表通常看不到它。库被删不会崩，请保持入口守卫开启。")
-                .font(.caption2)
-                .foregroundColor(.secondary)
             Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")
                 .font(.caption2)
                 .foregroundColor(.orange)
-
-            // 【诊断】dlopen 自检入口
-            Button {
-                showProbe = true
-            } label: {
-                HStack {
-                    Image(systemName: "stethoscope")
-                    Text("dlopen 兼容性自检（诊断用）")
-                }
-                .font(.caption)
-                .foregroundColor(.purple)
-            }
-            .padding(.top, 4)
         }
     }
 

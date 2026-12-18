@@ -54,13 +54,6 @@ typedef struct {
     // 原理：篡改 LC_MAIN 入口，启动时用纯 syscall 检查授权 dylib 文件是否存在，
     // 不存在则直接崩溃。全能签移除库不会还原被篡改的入口，守卫因此残留。
     int installGuard;
-
-    // 是否「隐藏」dylib（1=启用，0=关闭）。
-    // 原理：主加载命令用 LC_LOAD_WEAK_DYLIB 代替 LC_LOAD_DYLIB。
-    // dyld 照常加载 weak 库，但多数签名工具的「移除第三方库」只枚举标准
-    // LC_LOAD_DYLIB，从而让该库不出现在移除列表里。
-    // 注意：weak 库被移除时 App 本身不崩，防移除依赖入口守卫兜底。
-    int hideDylib;
 } MEInjectConfig;
 
 #pragma mark - 诊断

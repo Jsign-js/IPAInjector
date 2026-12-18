@@ -10,7 +10,6 @@
 		A1B2C3D4E5F60718293A4B5C /* ApiService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E4F5G60718293A4B5C /* ApiService.swift */; };
 		A2B3C4D5E6F708192A4B5C6D /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6G708192A4B5C6D /* LoginView.swift */; };
 		F1A2B3C4D5E6F708192A4B5C /* PurchaseDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F708192A4B5C /* PurchaseDialog.swift */; };
-		D4E5F6A7B8C9D0E1F2A3B4C5 /* DyldProbeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E6F7A8B9C0D1E2F3A4B5C6 /* DyldProbeView.swift */; };
 		D1A2B3C4E5F601234567890 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1B2A3D4E5F602345678901 /* Assets.xcassets */; };
 		EF6317E66AC944AB985FC9F2 /* IPAInjectorApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B421A89B13864548A0AC97FC /* IPAInjectorApp.swift */; };
 		C699F8FF98B046AC8ECC7E56 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1D56043A234BF8975D6D8C /* ContentView.swift */; };
@@ -18,7 +17,6 @@
 		E4E1E81AF695467E9DA47B13 /* engine_api.c in Sources */ = {isa = PBXBuildFile; fileRef = DBE5B8C1043B4CDF894D8121 /* engine_api.c */; };
 		A6B33723EB0A4F8DB5C3F7CF /* macho_engine.c in Sources */ = {isa = PBXBuildFile; fileRef = 4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */; };
 		4F12294D79CB4A78889067A4 /* zip_engine.c in Sources */ = {isa = PBXBuildFile; fileRef = 636B480FFB40451B9630F1A9 /* zip_engine.c */; };
-		D1E2F3A4B5C6D7E8F9A0B1C2 /* dyld_probe.c in Sources */ = {isa = PBXBuildFile; fileRef = D2E3F4A5B6C7D8E9F0A1B2C3 /* dyld_probe.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,7 +25,6 @@
 		B1C2D3E4F5G60718293A4B5C /* ApiService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApiService.swift; sourceTree = "<group>"; };
 		B2C3D4E5F6G708192A4B5C6D /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		E1A2B3C4D5E6F708192A4B5C /* PurchaseDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PurchaseDialog.swift; sourceTree = "<group>"; };
-		D5E6F7A8B9C0D1E2F3A4B5C6 /* DyldProbeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DyldProbeView.swift; sourceTree = "<group>"; };
 		52FC7C94A1934B34A4FA7D78 /* IPAProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPAProcessor.swift; sourceTree = "<group>"; };
 		5C1168F8C3224C129A6DDD7F /* engine_api.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = engine_api.h; sourceTree = "<group>"; };
 		DBE5B8C1043B4CDF894D8121 /* engine_api.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = engine_api.c; sourceTree = "<group>"; };
@@ -35,8 +32,6 @@
 		4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = macho_engine.c; sourceTree = "<group>"; };
 		3EBE95D9021A4412AD293831 /* zip_engine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zip_engine.h; sourceTree = "<group>"; };
 		636B480FFB40451B9630F1A9 /* zip_engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zip_engine.c; sourceTree = "<group>"; };
-		D2E3F4A5B6C7D8E9F0A1B2C3 /* dyld_probe.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = dyld_probe.c; sourceTree = "<group>"; };
-		D3E4F5A6B7C8D9E0F1A2B3C4 /* dyld_probe.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = dyld_probe.h; sourceTree = "<group>"; };
 		33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "IPAInjector-Bridging-Header.h"; sourceTree = "<group>"; };
 		A67D0A998F6241DAA59FC5CF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C1B2A3D4E5F602345678901 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -77,7 +72,6 @@
 				DE1D56043A234BF8975D6D8C /* ContentView.swift */,
 				B2C3D4E5F6G708192A4B5C6D /* LoginView.swift */,
 				E1A2B3C4D5E6F708192A4B5C /* PurchaseDialog.swift */,
-				D5E6F7A8B9C0D1E2F3A4B5C6 /* DyldProbeView.swift */,
 				206210EF5FD145FF9C9D9236 /* Services */,
 				0AFEDE1DE26042CAAA438EB6 /* Engine */,
 				33AFCB9D524444DDB1759F06 /* IPAInjector-Bridging-Header.h */,
@@ -105,8 +99,6 @@
 				4527F5538E0C4F3D8B57E1C5 /* macho_engine.c */,
 				3EBE95D9021A4412AD293831 /* zip_engine.h */,
 				636B480FFB40451B9630F1A9 /* zip_engine.c */,
-				D3E4F5A6B7C8D9E0F1A2B3C4 /* dyld_probe.h */,
-				D2E3F4A5B6C7D8E9F0A1B2C3 /* dyld_probe.c */,
 			);
 			path = Engine;
 			sourceTree = "<group>";
@@ -184,12 +176,10 @@
 				A1B2C3D4E5F60718293A4B5C /* ApiService.swift in Sources */,
 				A2B3C4D5E6F708192A4B5C6D /* LoginView.swift in Sources */,
 				F1A2B3C4D5E6F708192A4B5C /* PurchaseDialog.swift in Sources */,
-				D4E5F6A7B8C9D0E1F2A3B4C5 /* DyldProbeView.swift in Sources */,
 				C4DEC8C57DC846E4ACB7DA16 /* IPAProcessor.swift in Sources */,
 				E4E1E81AF695467E9DA47B13 /* engine_api.c in Sources */,
 				A6B33723EB0A4F8DB5C3F7CF /* macho_engine.c in Sources */,
 				4F12294D79CB4A78889067A4 /* zip_engine.c in Sources */,
-				D1E2F3A4B5C6D7E8F9A0B1C2 /* dyld_probe.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -250,7 +240,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IPAInjector/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -258,7 +248,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.9;
+				MARKETING_VERSION = 2.4;
 				OTHER_LDFLAGS = (
 					"-lz",
 				);
@@ -276,7 +266,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 16;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IPAInjector/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -284,7 +274,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.9;
+				MARKETING_VERSION = 2.4;
 				OTHER_LDFLAGS = (
 					"-lz",
 				);

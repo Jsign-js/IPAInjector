@@ -11,6 +11,5 @@
 #define IPAInjector_Bridging_Header_h
 
 #import "engine_api.h"
-#import "dyld_probe.h"
 
 #endif /* IPAInjector_Bridging_Header_h */

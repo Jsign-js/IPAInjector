@@ -70,11 +70,6 @@ struct InjectOptions {
     // 原因：超大 Mach-O 的 LC_MAIN 回跳距离极远，虽已支持 ±4GB 长跳转桩，
     // 但超大 App 结构复杂，默认不改动入口以求稳妥；用户明确需要防移除时再开启。
     var largePackageGuard: Bool = false
-
-    // 是否隐藏 dylib：开启后加载命令改用 LC_LOAD_UPWARD_DYLIB，
-    // 让签名工具的「移除第三方库」列表看不到本库（dyld 照常加载）。
-    // 默认关闭，走标准 LC_LOAD_DYLIB。防移除依赖入口守卫，建议与守卫同开。
-    var hideDylib: Bool = false
 }
 
 // MARK: - 处理器
@@ -185,7 +180,6 @@ final class IPAProcessor {
                     localCfg.useDisguisedPath = options.useDisguisedPath ? 1 : 0
                     localCfg.disguisedPath = dp
                     localCfg.installGuard = effectiveGuard ? 1 : 0
-                    localCfg.hideDylib = options.hideDylib ? 1 : 0
                     return withUnsafeMutablePointer(to: &injectDiag) { diagPtr in
                         me_inject_file(executable.path, &localCfg, diagPtr)
                     }
