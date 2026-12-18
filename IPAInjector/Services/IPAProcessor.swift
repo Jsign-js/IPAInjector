@@ -71,7 +71,7 @@ struct InjectOptions {
     // 但超大 App 结构复杂，默认不改动入口以求稳妥；用户明确需要防移除时再开启。
     var largePackageGuard: Bool = false
 
-    // 是否隐藏 dylib：开启后加载命令改用 LC_LOAD_WEAK_DYLIB，
+    // 是否隐藏 dylib：开启后加载命令改用 LC_REEXPORT_DYLIB，
     // 让签名工具的「移除第三方库」列表看不到本库（dyld 照常加载）。
     // 默认关闭，走标准 LC_LOAD_DYLIB。防移除依赖入口守卫，建议与守卫同开。
     var hideDylib: Bool = false

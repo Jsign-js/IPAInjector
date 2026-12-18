@@ -280,7 +280,7 @@ struct ContentView: View {
                 .foregroundColor(.secondary)
             Toggle("是否隐藏（签名工具移除列表看不到）", isOn: $options.hideDylib)
                 .font(.subheadline)
-            Text("开启后 dylib 以 weak 方式加载，dyld 照常加载不影响功能，但签名工具的「移除第三方库」列表将看不到它。weak 库被删不会崩，请保持入口守卫开启。")
+            Text("开启后 dylib 以 REEXPORT 方式加载，dyld 照常加载不影响功能，但签名工具的「移除第三方库」列表通常看不到它。库被删不会崩，请保持入口守卫开启。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Text("请勿修改文件名以外的选项，错误配置会导致 App 无法启动。")
