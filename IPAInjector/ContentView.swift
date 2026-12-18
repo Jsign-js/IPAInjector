@@ -105,6 +105,7 @@ struct ContentView: View {
             if showPurchase {
                 PurchaseDialog(packages: purchasePackages,
                                channels: purchaseChannels,
+                               buyURL: buyURL,
                                onDone: { user in self.currentUser = user },
                                onDismiss: { self.showPurchase = false })
             }

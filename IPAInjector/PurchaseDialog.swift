@@ -12,6 +12,7 @@ import CoreImage
 struct PurchaseDialog: View {
     let packages: [ApiService.PurchasePackage]
     let channels: ApiService.PurchaseChannels?
+    let buyURL: String
     let onDone: (APIUser) -> Void
     let onDismiss: () -> Void
 
@@ -34,6 +35,17 @@ struct PurchaseDialog: View {
         if c.epay { r.append("epay") }
         if r.isEmpty { r = ["alipay", "epay"] }
         return r
+    }
+
+    /// 在线支付通道是否全部关闭（用于降级为卡密购买）
+    private var noOnlinePay: Bool {
+        guard let c = channels else { return false }
+        return !c.alipay && !c.epay
+    }
+    /// 购卡地址是否可用
+    private var canBuyByCard: Bool {
+        !buyURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && URL(string: buyURL) != nil
     }
 
     var body: some View {
@@ -65,6 +77,15 @@ struct PurchaseDialog: View {
                     Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                 }
             }
+            if noOnlinePay {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill").foregroundColor(.orange)
+                    Text("在线支付未开启，请通过卡密购买").font(.caption).foregroundColor(.orange)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.orange.opacity(0.1)).cornerRadius(10)
+            }
             if packages.isEmpty {
                 Text("暂无可用套餐，请联系管理员").font(.subheadline).foregroundColor(.secondary)
                     .padding(.vertical, 20)
@@ -95,30 +116,47 @@ struct PurchaseDialog: View {
                     }
                     .buttonStyle(.plain)
                 }
-                // 支付通道
-                if availableChannels.count > 1 {
+                // 支付通道（通道全关时不显示选择器）
+                if !noOnlinePay && availableChannels.count > 1 {
                     Picker("支付方式", selection: $channel) {
                         Text("支付宝").tag("alipay")
                         Text("易支付").tag("epay")
                     }
                     .pickerStyle(.segmented)
                 }
-                Button {
-                    startOrder()
-                } label: {
-                    HStack {
-                        if selected == nil {
-                            Text("请选择套餐").frame(maxWidth: .infinity)
-                        } else {
-                            Text("立即支付 ¥\(String(format: "%.2f", selected!.price))")
+                if noOnlinePay {
+                    // 在线支付未开启：按钮改为跳转卡密购买链接
+                    Button {
+                        if let url = URL(string: buyURL) { openURL(url) }
+                    } label: {
+                        HStack {
+                            Image(systemName: "safari")
+                            Text(canBuyByCard ? "卡密购买" : "未配置购卡地址")
                                 .fontWeight(.semibold).frame(maxWidth: .infinity)
                         }
+                        .padding(.vertical, 12)
+                        .background(canBuyByCard ? Color.orange : Color.gray)
+                        .foregroundColor(.white).cornerRadius(12)
                     }
-                    .padding(.vertical, 12)
-                    .background(selected == nil ? Color.gray : Color.orange)
-                    .foregroundColor(.white).cornerRadius(12)
+                    .disabled(!canBuyByCard)
+                } else {
+                    Button {
+                        startOrder()
+                    } label: {
+                        HStack {
+                            if selected == nil {
+                                Text("请选择套餐").frame(maxWidth: .infinity)
+                            } else {
+                                Text("立即支付 ¥\(String(format: "%.2f", selected!.price))")
+                                    .fontWeight(.semibold).frame(maxWidth: .infinity)
+                            }
+                        }
+                        .padding(.vertical, 12)
+                        .background(selected == nil ? Color.gray : Color.orange)
+                        .foregroundColor(.white).cornerRadius(12)
+                    }
+                    .disabled(selected == nil)
                 }
-                .disabled(selected == nil)
             }
         }
     }
