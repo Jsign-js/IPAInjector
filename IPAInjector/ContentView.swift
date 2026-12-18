@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @State private var ipaURL: URL?
+    @State private var ipaURLs: [URL] = []   // 批量：选中的多个 IPA（单择时最多 1 个）
     @State private var dylibURL: URL?
     @State private var options = InjectOptions()
     @State private var isProcessing = false
@@ -79,13 +80,15 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showIPAPicker) {
-            DocumentPicker(contentTypes: [.data]) { url in
-                self.handlePickedURL(url, expectedExt: "ipa") { self.ipaURL = $0 }
+            DocumentPicker(contentTypes: [.data], allowsMultiple: true) { urls in
+                self.handlePickedIPAs(urls)
             }
         }
         .sheet(isPresented: $showDylibPicker) {
-            DocumentPicker(contentTypes: [.data]) { url in
-                self.handlePickedURL(url, expectedExt: "dylib") { self.dylibURL = $0 }
+            DocumentPicker(contentTypes: [.data], allowsMultiple: false) { urls in
+                if let url = urls.first {
+                    self.handlePickedURL(url, expectedExt: "dylib") { self.dylibURL = $0 }
+                }
             }
         }
         .sheet(isPresented: $showShare) {
@@ -240,8 +243,9 @@ struct ContentView: View {
     private var fileSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionCard(title: "1. 选择文件") {
-                FileRow(icon: "doc.zipper", title: "原版 IPA",
-                        name: ipaURL?.lastPathComponent) {
+                FileRow(icon: "doc.zipper", title: "原版 IPA（可多选批量）",
+                        name: ipaURLs.isEmpty ? nil :
+                            (ipaURLs.count == 1 ? ipaURLs.first?.lastPathComponent : "已选 \(ipaURLs.count) 个 IPA")) {
                     showIPAPicker = true
                 }
                 FileRow(icon: "puzzlepiece.extension", title: "授权 dylib",
@@ -299,7 +303,7 @@ struct ContentView: View {
         .disabled(!isReady || isProcessing)
     }
 
-    private var isReady: Bool { ipaURL != nil && dylibURL != nil }
+    private var isReady: Bool { !ipaURLs.isEmpty && dylibURL != nil }
 
     // MARK: 进度
 
@@ -383,17 +387,69 @@ struct ContentView: View {
         }
     }
 
+    /// 批量选择 IPA：逐个复制到沙盒临时目录（asCopy 已复制一次，这里再固化为稳定路径）
+    private func handlePickedIPAs(_ urls: [URL]) {
+        let fm = FileManager.default
+        var picked: [URL] = []
+        var badExt = 0
+        for url in urls {
+            guard url.pathExtension.lowercased() == "ipa" else { badExt += 1; continue }
+            let temp = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent(UUID().uuidString + ".ipa")
+            do {
+                try fm.copyItem(at: url, to: temp)
+                picked.append(temp)
+            } catch {
+                errorText = "导入 IPA 失败：\(error.localizedDescription)"
+                showError = true
+            }
+        }
+        if !picked.isEmpty {
+            ipaURLs = picked
+            ipaURL = picked.first
+        }
+        if badExt > 0 {
+            errorText = "已忽略 \(badExt) 个非 .ipa 文件"
+            showError = true
+        }
+    }
+
+    /// 批量注入：串行逐个处理，每个 IPA 独立扣费/回滚，失败的不影响其他。
     private func startProcess() {
-        guard let ipa = ipaURL, let dylib = dylibURL else { return }
-        // ===== 第一步：服务端预检扣费（免费次数或金币），拿到一次性票据才开始注入 =====
+        guard !ipaURLs.isEmpty, let dylib = dylibURL else { return }
+        let list = ipaURLs
+        let total = list.count
         isProcessing = true
         outputURL = nil
         logLines = []
-        logLines.append("[预检] 正在向服务器校验使用次数...")
+        logLines.append("[批量] 共 \(total) 个 IPA，将串行处理")
 
         Task {
-            do {
-                let check = try await ApiService.shared.injectCheck()
+            var succeeded = 0
+            var failed = 0
+            var lastOutput: URL?
+
+            for (idx, ipa) in list.enumerated() {
+                let n = idx + 1
+                await MainActor.run {
+                    self.logLines.append("==== 第 \(n)/\(total) 个：\(ipa.lastPathComponent) ====")
+                    self.progress = ProcessProgress(stage: .preparing,
+                                                    fraction: Double(idx) / Double(total),
+                                                    detail: "第 \(n)/\(total) 个：准备中…")
+                }
+
+                // 1) 每个 IPA 单独预检扣费
+                let check: InjectCheckResult
+                do {
+                    check = try await ApiService.shared.injectCheck()
+                } catch {
+                    failed += 1
+                    await MainActor.run {
+                        self.logLines.append("第 \(n) 个预检失败：\(error.localizedDescription)")
+                    }
+                    continue
+                }
+
                 await MainActor.run {
                     self.currentTicket = check.ticket
                     self.currentUser = APIUser(
@@ -405,57 +461,70 @@ struct ContentView: View {
                         email: self.currentUser?.email,
                         email_verified: self.currentUser?.email_verified
                     )
-                    self.logLines.append("[预检] 扣费成功，已获得注入许可")
+                    self.logLines.append("第 \(n) 个扣费成功，票据已取得")
                 }
-                await runInjection(ipa: ipa, dylib: dylib)
-            } catch {
-                await MainActor.run {
-                    self.isProcessing = false
-                    self.errorText = error.localizedDescription
-                    self.showError = true
-                    self.logLines.append("错误：\(error.localizedDescription)")
-                }
-            }
-        }
-    }
 
-    /// 真正的注入流程（预检通过后调用）；失败时凭票据回滚扣费
-    private func runInjection(ipa: URL, dylib: URL) async {
-        do {
-            let result = try IPAProcessor.process(
-                ipaURL: ipa, dylibURL: dylib, options: options
-            ) { p in
-                DispatchQueue.main.async {
-                    self.progress = p
-                    self.logLines.append("[\(p.stage.rawValue)] \(p.detail)")
+                // 2) 注入（带批量换算进度 + 唯一输出名）
+                let outName = IPAProcessor.uniqueOutputNameForBatch(base: ipa.lastPathComponent, index: n)
+                do {
+                    let result = try await self.runInjectionOne(ipa: ipa, dylib: dylib,
+                                                                outputName: outName,
+                                                                index: idx, total: total)
+                    succeeded += 1
+                    lastOutput = result
+                    await MainActor.run { self.currentTicket = nil }
+                } catch {
+                    failed += 1
+                    // 回滚本次扣费
+                    if let ticket = self.currentTicket {
+                        await ApiService.shared.injectRollback(ticket: ticket, reason: "注入失败")
+                    }
+                    await MainActor.run {
+                        self.currentTicket = nil
+                        self.logLines.append("第 \(n) 个失败：\(error.localizedDescription)（消耗已返还）")
+                    }
                 }
             }
-            DispatchQueue.main.async {
-                self.outputURL = result
+
+            await MainActor.run {
                 self.isProcessing = false
-                self.currentTicket = nil
+                self.outputURL = lastOutput
+                self.progress = ProcessProgress(stage: .done, fraction: 1.0,
+                                                detail: "批量完成：成功 \(succeeded)，失败 \(failed)")
+                self.logLines.append("==== 批量完成：成功 \(succeeded) / 失败 \(failed) ====")
+                if failed > 0 {
+                    self.errorText = "批量完成：成功 \(succeeded) 个，失败 \(failed) 个（失败项的消耗已返还）"
+                    // 不弹 alert 打断，仅记录；如需提示可打开下一行
+                    // self.showError = true
+                }
                 self.refreshBalance()
             }
-        } catch let err as ProcessError {
-            await handleInjectionError(err.description)
-        } catch {
-            await handleInjectionError(error.localizedDescription)
         }
     }
 
-    private func handleInjectionError(_ msg: String) async {
-        // 注入失败：回滚本次扣费
-        if let ticket = currentTicket {
-            await ApiService.shared.injectRollback(ticket: ticket, reason: "注入失败")
+    /// 单个 IPA 的注入（批量进度换算：全局 = (已完成 + 内部进度) / 总数）
+    private func runInjectionOne(ipa: URL, dylib: URL, outputName: String,
+                                 index: Int, total: Int) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let result = try IPAProcessor.process(
+                        ipaURL: ipa, dylibURL: dylib, options: options,
+                        outputName: outputName
+                    ) { p in
+                        let global = (Double(index) + p.fraction) / Double(total)
+                        DispatchQueue.main.async {
+                            self.progress = ProcessProgress(stage: p.stage, fraction: global,
+                                                            detail: "[\(index + 1)/\(total)] \(p.detail)")
+                            self.logLines.append("[\(index + 1)/\(total)] \(p.stage.rawValue) \(p.detail)")
+                        }
+                    }
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
         }
-        DispatchQueue.main.async {
-            self.currentTicket = nil
-            self.errorText = msg + "\n（本次消耗已自动返还）"
-            self.showError = true
-            self.isProcessing = false
-            self.logLines.append("错误：\(msg)")
-        }
-        refreshBalance()
     }
 
     private func refreshBalance() {
@@ -681,12 +750,13 @@ struct ActivityShareView: UIViewControllerRepresentable {
 struct DocumentPicker: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
     let contentTypes: [UTType]
-    let onPick: (URL) -> Void
+    var allowsMultiple: Bool = false
+    let onPick: ([URL]) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
         picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = false
+        picker.allowsMultipleSelection = allowsMultiple
         return picker
     }
 
@@ -697,16 +767,16 @@ struct DocumentPicker: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL) -> Void
+        let onPick: ([URL]) -> Void
         let dismiss: () -> Void
-        init(onPick: @escaping (URL) -> Void, dismiss: @escaping () -> Void) {
+        init(onPick: @escaping ([URL]) -> Void, dismiss: @escaping () -> Void) {
             self.onPick = onPick
             self.dismiss = dismiss
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController,
                             didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first { onPick(url) }
+            onPick(urls)
             // 必须主动关闭 sheet，否则选完文件后界面卡住
             dismiss()
         }

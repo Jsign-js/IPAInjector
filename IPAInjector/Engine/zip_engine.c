@@ -207,8 +207,8 @@ static ZEResult ze_inflate_entry(FILE *fin, FILE *fout, uint32_t compSize,
     return result;
 }
 
-ZEResult ze_unzip(const char *zipPath, const char *destDir,
-                  char *errMsg, size_t errMsgLen) {
+ZEResult ze_unzip_progress(const char *zipPath, const char *destDir,
+                           ZEProgress progress, char *errMsg, size_t errMsgLen) {
     if (!zipPath || !destDir) {
         ze_set_err(errMsg, errMsgLen, ZE_ERR_NULL, NULL);
         return ZE_ERR_NULL;
@@ -248,6 +248,22 @@ ZEResult ze_unzip(const char *zipPath, const char *destDir,
         free(cdBuf); fclose(f); ze_set_err(errMsg, errMsgLen, ZE_ERR_INVALID, "central directory 读取失败");
         return ZE_ERR_INVALID;
     }
+
+    /* 先汇总总字节数用于进度 */
+    uint64_t totalBytes = 0;
+    {
+        size_t tp = 0;
+        for (uint16_t i = 0; i < entriesTotal; i++) {
+            if (tp + 46 > cdSize) break;
+            totalBytes += ze_get_u32(cdBuf + tp + 24); /* uncompSize */
+            uint16_t nl = ze_get_u16(cdBuf + tp + 28);
+            uint16_t el = ze_get_u16(cdBuf + tp + 30);
+            uint16_t cl = ze_get_u16(cdBuf + tp + 32);
+            tp += 46 + (size_t)nl + el + cl;
+        }
+    }
+    uint64_t doneBytes = 0;
+    if (progress) progress(0, totalBytes);
 
     size_t pos = 0;
     for (uint16_t i = 0; i < entriesTotal; i++) {
@@ -316,6 +332,13 @@ ZEResult ze_unzip(const char *zipPath, const char *destDir,
             }
         }
 
+        /* 进度：累加本条目解压后的字节数 */
+        if (progress) {
+            doneBytes += e.uncompSize;
+            if (doneBytes > totalBytes) doneBytes = totalBytes;
+            progress(doneBytes, totalBytes);
+        }
+
         pos += 46 + nameLen + extraLen + commentLen;
     }
 
@@ -324,6 +347,11 @@ ZEResult ze_unzip(const char *zipPath, const char *destDir,
     (void)entriesThisDisk;
     (void)eocdOff;
     return ZE_OK;
+}
+
+ZEResult ze_unzip(const char *zipPath, const char *destDir,
+                  char *errMsg, size_t errMsgLen) {
+    return ze_unzip_progress(zipPath, destDir, NULL, errMsg, errMsgLen);
 }
 
 #pragma mark - 压缩
@@ -390,8 +418,9 @@ static int ze_cmp(const void *a, const void *b) {
     return strcmp(ea->name, eb->name);
 }
 
-ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
-                          int compressionLevel, char *errMsg, size_t errMsgLen) {
+ZEResult ze_zip_directory_progress(const char *dirPath, const char *zipPath,
+                                   int compressionLevel, ZEProgress progress,
+                                   char *errMsg, size_t errMsgLen) {
     if (!dirPath || !zipPath) { ze_set_err(errMsg, errMsgLen, ZE_ERR_NULL, NULL); return ZE_ERR_NULL; }
     if (compressionLevel < 0) compressionLevel = 0;
     if (compressionLevel > 9) compressionLevel = 9;
@@ -404,6 +433,11 @@ ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
         free(entries); return ZE_ERR_IO;
     }
     qsort(entries, (size_t)count, sizeof(ze_out_entry), ze_cmp);
+
+    /* 汇总待压缩总字节数用于进度（用 uint64 避免 >4GB 溢出） */
+    uint64_t totalBytes = 0, doneBytes = 0;
+    for (int i = 0; i < count; i++) totalBytes += (uint64_t)entries[i].uncompSize;
+    if (progress) progress(0, totalBytes);
 
     FILE *f = fopen(zipPath, "wb");
     if (!f) { free(entries); ze_set_err(errMsg, errMsgLen, ZE_ERR_OPEN, zipPath); return ZE_ERR_OPEN; }
@@ -498,6 +532,13 @@ ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
         ze_put_u32(dd + 8, e->compSize);
         ze_put_u32(dd + 12, e->uncompSize);
         if (fwrite(dd, 1, 16, f) != 16) { result = ZE_ERR_IO; break; }
+
+        /* 进度：累加本文件已处理字节 */
+        if (progress) {
+            doneBytes += (uint64_t)e->uncompSize;
+            if (doneBytes > totalBytes) doneBytes = totalBytes;
+            progress(doneBytes, totalBytes);
+        }
     }
 
     if (result != ZE_OK) { fclose(f); free(entries); return result; }
@@ -547,4 +588,9 @@ ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
     fclose(f);
     free(entries);
     return ZE_OK;
+}
+
+ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
+                          int compressionLevel, char *errMsg, size_t errMsgLen) {
+    return ze_zip_directory_progress(dirPath, zipPath, compressionLevel, NULL, errMsg, errMsgLen);
 }

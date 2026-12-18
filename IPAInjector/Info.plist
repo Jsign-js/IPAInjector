@@ -44,8 +44,10 @@
 	</array>
 	<key>UIDocumentPickerMode</key>
 	<string>import</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<false/>
+	<true/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>alipay</string>

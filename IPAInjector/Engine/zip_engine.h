@@ -39,6 +39,15 @@ ZEResult ze_unzip(const char *zipPath, const char *destDir,
                   char *errMsg, size_t errMsgLen);
 
 /**
+ * 解压 ZIP（带进度回调版本）。
+ * @param progress 可选回调，done/total 为已处理/总字节数（0~1 用 double 计算由调用方负责）；
+ *                 每处理完一个条目回调一次，可传 NULL。
+ */
+typedef void (*ZEProgress)(uint64_t done, uint64_t total);
+ZEResult ze_unzip_progress(const char *zipPath, const char *destDir,
+                           ZEProgress progress, char *errMsg, size_t errMsgLen);
+
+/**
  * 把目录打包成 ZIP（逐条目流式读磁盘，防 OOM）。
  * @param dirPath         源目录
  * @param zipPath         输出 zip 路径
@@ -47,6 +56,14 @@ ZEResult ze_unzip(const char *zipPath, const char *destDir,
 ZEResult ze_zip_directory(const char *dirPath, const char *zipPath,
                           int compressionLevel,
                           char *errMsg, size_t errMsgLen);
+
+/**
+ * 打包目录（带进度回调版本）。compressionLevel=0 时 store，不压缩，适合已压缩资源的大 IPA。
+ * @param progress 可选回调，done/total 为已处理/总字节数；每处理完一个文件回调一次，可传 NULL。
+ */
+ZEResult ze_zip_directory_progress(const char *dirPath, const char *zipPath,
+                                   int compressionLevel, ZEProgress progress,
+                                   char *errMsg, size_t errMsgLen);
 
 const char *ze_error_string(ZEResult r);
 

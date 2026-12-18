@@ -72,9 +72,61 @@ struct InjectOptions {
     var largePackageGuard: Bool = false
 }
 
+// MARK: - C 进度回调桥接（串行处理，用全局变量转发；C 函数指针不能捕获上下文）
+
+/// 当前解包进度转发目标
+private var gUnzipProgress: ((UInt64, UInt64) -> Void)?
+/// 当前打包进度转发目标
+private var gZipProgress: ((UInt64, UInt64) -> Void)?
+
+/// 传给 C 引擎的解包回调
+private let unzipCB: @convention(c) (UInt64, UInt64) -> Void = { done, total in
+    gUnzipProgress?(done, total)
+}
+/// 传给 C 引擎的打包回调
+private let zipCB: @convention(c) (UInt64, UInt64) -> Void = { done, total in
+    gZipProgress?(done, total)
+}
+
 // MARK: - 处理器
 
 final class IPAProcessor {
+
+    /// 持久输出目录：Documents/注入输出（开启文件共享后，用户可在"文件"App 中查看）
+    static func outputDirectory() throws -> URL {
+        let fm = FileManager.default
+        let docs = try fm.url(for: .documentDirectory, in: .userDomainMask,
+                              appropriateFor: nil, create: true)
+        let out = docs.appendingPathComponent("注入输出", isDirectory: true)
+        if !fm.fileExists(atPath: out.path) {
+            try fm.createDirectory(at: out, withIntermediateDirectories: true)
+        }
+        return out
+    }
+
+    /// 生成一个不重复的输出文件名
+    private static func uniqueOutputName(base: String) -> String {
+        let stem = (base as NSString).deletingPathExtension
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let ts = formatter.string(from: Date())
+        return safeFileName("\(stem)_加固_\(ts).ipa")
+    }
+
+    /// 批量注入用的输出名：带序号，保证同批次多个 IPA 不重名
+    static func uniqueOutputNameForBatch(base: String, index: Int) -> String {
+        let stem = (base as NSString).deletingPathExtension
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let ts = formatter.string(from: Date())
+        return safeFileName(String(format: "%02d_%@_加固_%@.ipa", index, stem, ts))
+    }
+
+    /// 清理文件名中的非法字符（/ : 等），避免写入 Documents 失败
+    private static func safeFileName(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        return name.components(separatedBy: invalid).joined(separator: "_")
+    }
 
     // MARK: 主入口
     /// - Parameters:
@@ -87,6 +139,7 @@ final class IPAProcessor {
         ipaURL: URL,
         dylibURL: URL,
         options: InjectOptions,
+        outputName: String? = nil,
         progress: @escaping (ProcessProgress) -> Void
     ) throws -> URL {
 
@@ -107,12 +160,19 @@ final class IPAProcessor {
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
 
         do {
-            // 1) 解包
+            // 1) 解包（带细粒度进度：0.05 → 0.35）
             progress(ProcessProgress(stage: .unzipping, fraction: 0.05, detail: "正在解压 IPA…"))
             var errBuf = [CChar](repeating: 0, count: 512)
-            let unzipResult = errBuf.withUnsafeMutableBufferPointer { buf -> ZEResult in
-                ze_unzip(ipaURL.path, workDir.path, buf.baseAddress, 512)
+            gUnzipProgress = { done, total in
+                let frac = total > 0 ? 0.05 + 0.30 * Double(done) / Double(total) : 0.05
+                let mb = done / 1024 / 1024
+                progress(ProcessProgress(stage: .unzipping, fraction: frac,
+                                         detail: "正在解压 IPA… \(mb) MB"))
             }
+            let unzipResult = errBuf.withUnsafeMutableBufferPointer { buf -> ZEResult in
+                ze_unzip_progress(ipaURL.path, workDir.path, unzipCB, buf.baseAddress, 512)
+            }
+            gUnzipProgress = nil
             guard unzipResult == ZE_OK else {
                 let msg = String(cString: errBuf)
                 throw ProcessError.engineError(stage: "解包", code: Int32(unzipResult.rawValue), message: msg)
@@ -191,13 +251,24 @@ final class IPAProcessor {
                                                message: String(cString: me_diag_message(&injectDiag)))
             }
 
-            // 5) 重打包
+            // 5) 重打包（level 0 = store，不压缩，超大包提速关键；带细粒度进度 0.8 → 0.98）
             progress(ProcessProgress(stage: .rezipping, fraction: 0.8, detail: "正在生成 IPA…"))
-            let outputURL = workDir.appendingPathComponent("未签名_加固版.ipa")
+            let outDir = try IPAProcessor.outputDirectory()
+            let finalName = outputName ?? IPAProcessor.uniqueOutputName(base: ipaURL.lastPathComponent)
+            let outputURL = outDir.appendingPathComponent(finalName)
+            if fm.fileExists(atPath: outputURL.path) { try? fm.removeItem(at: outputURL) }
+
+            gZipProgress = { done, total in
+                let frac = total > 0 ? 0.8 + 0.18 * Double(done) / Double(total) : 0.8
+                let mb = done / 1024 / 1024
+                progress(ProcessProgress(stage: .rezipping, fraction: frac,
+                                         detail: "正在生成 IPA… \(mb) MB"))
+            }
             var zipErr = [CChar](repeating: 0, count: 512)
             let zipResult = zipErr.withUnsafeMutableBufferPointer { buf -> ZEResult in
-                ze_zip_directory(workDir.path, outputURL.path, 6, buf.baseAddress, 512)
+                ze_zip_directory_progress(workDir.path, outputURL.path, 0, zipCB, buf.baseAddress, 512)
             }
+            gZipProgress = nil
             guard zipResult == ZE_OK else {
                 let msg = String(cString: zipErr)
                 throw ProcessError.engineError(stage: "重打包",
