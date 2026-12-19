@@ -104,26 +104,29 @@ final class IPAProcessor {
         return out
     }
 
-    /// 生成一个不重复的输出文件名
-    private static func uniqueOutputName(base: String) -> String {
-        let stem = (base as NSString).deletingPathExtension
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let ts = formatter.string(from: Date())
-        return safeFileName("\(stem)_加固_\(ts).ipa")
-    }
-
-    /// 批量注入用的输出名：带序号，保证同批次多个 IPA 不重名
-    static func uniqueOutputNameForBatch(base: String, index: Int) -> String {
-        let stem = (base as NSString).deletingPathExtension
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let ts = formatter.string(from: Date())
-        return safeFileName(String(format: "%02d_%@_加固_%@.ipa", index, stem, ts))
+    /// 输出名：与原 IPA 文件名保持一致（仅清理非法字符）。
+    /// 仅当输出目录已存在同名文件时追加 _2、_3…，避免覆盖上一次的产物。
+    static func availableOutputName(base: String, in directory: URL) -> String {
+        let fm = FileManager.default
+        let name = safeFileName(base)
+        if !fm.fileExists(atPath: directory.appendingPathComponent(name).path) {
+            return name
+        }
+        let ns = name as NSString
+        let stem = ns.deletingPathExtension
+        let ext = ns.pathExtension
+        var i = 2
+        while true {
+            let candidate = ext.isEmpty ? "\(stem)_\(i)" : "\(stem)_\(i).\(ext)"
+            if !fm.fileExists(atPath: directory.appendingPathComponent(candidate).path) {
+                return candidate
+            }
+            i += 1
+        }
     }
 
     /// 清理文件名中的非法字符（/ : 等），避免写入 Documents 失败
-    private static func safeFileName(_ name: String) -> String {
+    static func safeFileName(_ name: String) -> String {
         let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|")
         return name.components(separatedBy: invalid).joined(separator: "_")
     }
@@ -254,7 +257,7 @@ final class IPAProcessor {
             // 5) 重打包（level 0 = store，不压缩，超大包提速关键；带细粒度进度 0.8 → 0.98）
             progress(ProcessProgress(stage: .rezipping, fraction: 0.8, detail: "正在生成 IPA…"))
             let outDir = try IPAProcessor.outputDirectory()
-            let finalName = outputName ?? IPAProcessor.uniqueOutputName(base: ipaURL.lastPathComponent)
+            let finalName = outputName ?? IPAProcessor.availableOutputName(base: ipaURL.lastPathComponent, in: outDir)
             let outputURL = outDir.appendingPathComponent(finalName)
             if fm.fileExists(atPath: outputURL.path) { try? fm.removeItem(at: outputURL) }
 

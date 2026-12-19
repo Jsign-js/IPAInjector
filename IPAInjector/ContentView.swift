@@ -388,16 +388,20 @@ struct ContentView: View {
         }
     }
 
-    /// 批量选择 IPA：逐个复制到沙盒临时目录（asCopy 已复制一次，这里再固化为稳定路径）
+    /// 批量选择 IPA：逐个复制到沙盒临时目录，保留原始文件名（输出文件名将与所选文件同名）
     private func handlePickedIPAs(_ urls: [URL]) {
         let fm = FileManager.default
         var picked: [URL] = []
         var badExt = 0
         for url in urls {
             guard url.pathExtension.lowercased() == "ipa" else { badExt += 1; continue }
-            let temp = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent(UUID().uuidString + ".ipa")
+            // 每个文件放入独立子目录，既保留原始文件名，又避免同名文件互相覆盖
+            let subDir = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("IPAInput-\(UUID().uuidString)", isDirectory: true)
+            let safeName = IPAProcessor.safeFileName(url.lastPathComponent)
+            let temp = subDir.appendingPathComponent(safeName)
             do {
+                try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
                 try fm.copyItem(at: url, to: temp)
                 picked.append(temp)
             } catch {
@@ -465,11 +469,9 @@ struct ContentView: View {
                     self.logLines.append("第 \(n) 个扣费成功，票据已取得")
                 }
 
-                // 2) 注入（带批量换算进度 + 唯一输出名）
-                let outName = IPAProcessor.uniqueOutputNameForBatch(base: ipa.lastPathComponent, index: n)
+                // 2) 注入（带批量换算进度；输出文件名沿用原 IPA 名称）
                 do {
                     let result = try await self.runInjectionOne(ipa: ipa, dylib: dylib,
-                                                                outputName: outName,
                                                                 index: idx, total: total)
                     succeeded += 1
                     lastOutput = result
@@ -504,14 +506,13 @@ struct ContentView: View {
     }
 
     /// 单个 IPA 的注入（批量进度换算：全局 = (已完成 + 内部进度) / 总数）
-    private func runInjectionOne(ipa: URL, dylib: URL, outputName: String,
+    private func runInjectionOne(ipa: URL, dylib: URL,
                                  index: Int, total: Int) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     let result = try IPAProcessor.process(
-                        ipaURL: ipa, dylibURL: dylib, options: options,
-                        outputName: outputName
+                        ipaURL: ipa, dylibURL: dylib, options: options
                     ) { p in
                         let global = (Double(index) + p.fraction) / Double(total)
                         DispatchQueue.main.async {
